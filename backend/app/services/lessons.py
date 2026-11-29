@@ -34,7 +34,7 @@ AI_POLICIES = ("teach", "hints", "off")
 HINT_MODES = ("open", "on_request", "none")
 STATUSES = ("draft", "published")
 DEFAULT_HINTS = {"beginner": "open", "intermediate": "on_request", "advanced": "none"}
-META_FIELDS = ("slug", "title", "summary", "level", "track", "topic", "tags", "minutes", "ai_policy",
+META_FIELDS = ("slug", "title", "summary", "level", "track", "topic", "tags", "minutes", "ai_policy", "ai_locked",
                "hints_mode", "status", "version", "author")
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,79}$")
 MAX_PACK_BYTES = 5 * 1024 * 1024
@@ -64,6 +64,7 @@ def normalize_meta(meta: dict) -> dict:
     m["level"] = str(m.get("level") or "beginner").lower()
     m["track"] = str(m.get("track") or "general").lower().replace("-", "_").replace(" ", "_")
     m["ai_policy"] = str(m.get("ai_policy") or "hints").lower()
+    m["ai_locked"] = bool(m.get("ai_locked"))
     m["hints_mode"] = str(m.get("hints_mode") or DEFAULT_HINTS.get(m["level"], "on_request")).lower()
     m["status"] = str(m.get("status") or "draft").lower()
     m["tags"] = [str(t).strip().lower() for t in (m.get("tags") or []) if str(t).strip()][:30]
@@ -230,7 +231,8 @@ def _dump_tasks(tasks: list) -> str:
 def lesson_meta(lesson: Lesson) -> dict:
     return {"slug": lesson.slug, "title": lesson.title, "summary": lesson.summary or "", "level": lesson.level,
             "track": lesson.track, "topic": lesson.topic or "", "tags": lesson.tags, "minutes": lesson.minutes,
-            "ai_policy": lesson.ai_policy, "hints_mode": lesson.hints_mode, "status": lesson.status,
+            "ai_policy": lesson.ai_policy, **({"ai_locked": True} if lesson.ai_locked else {}),
+            "hints_mode": lesson.hints_mode, "status": lesson.status,
             "version": lesson.version, "author": lesson.author or ""}
 
 
@@ -251,6 +253,7 @@ def save_lesson(db: Session, meta: dict, topology_yaml: str, tasks: list, conten
               "status", "version", "author"):
         setattr(lesson, k, meta[k])
     lesson.tags = meta["tags"]
+    lesson.ai_locked = 1 if meta.get("ai_locked") else 0
     lesson.topology_yaml = topology_yaml or ""
     lesson.tasks = normalize_tasks(tasks)
     lesson.content_md = content_md or ""
@@ -433,6 +436,22 @@ def reset_attempt(db: Session, attempt: LessonAttempt) -> LessonAttempt:
     attempt.lesson_version = lesson.version
     db.flush()
     return attempt
+
+
+def effective_ai_policy(lesson: Lesson, attempt: LessonAttempt | None) -> str:
+    """The AI policy in force: the learner's choice, unless the author locked
+    it (an assessment) or the learner hasn't chosen."""
+    if lesson.ai_locked or not attempt or attempt.ai_policy not in AI_POLICIES:
+        return lesson.ai_policy
+    return attempt.ai_policy
+
+
+def set_ai_policy(lesson: Lesson, attempt: LessonAttempt, policy: str) -> None:
+    if policy not in AI_POLICIES:
+        raise LessonError(f"AI policy must be one of {', '.join(AI_POLICIES)}")
+    if lesson.ai_locked and policy != lesson.ai_policy:
+        raise LessonError("The author fixed the AI assistance for this lesson")
+    attempt.ai_policy = policy
 
 
 def attempt_for_topology(db: Session, topology_id: int) -> LessonAttempt | None:

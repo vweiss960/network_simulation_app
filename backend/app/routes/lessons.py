@@ -47,6 +47,7 @@ def _attempt_out(db: Session, a: LessonAttempt | None, lesson: Lesson) -> Option
         # Hints the learner may see: all of them when hints are open.
         "hints": {t["id"]: (t["hints"] if lesson.hints_mode == "open" else t["hints"][:int(hints.get(t["id"], 0))])
                   for t in tasks} if lesson.hints_mode != "none" else {},
+        "ai_policy": svc.effective_ai_policy(lesson, a),
         "started_at": a.started_at.isoformat() if a.started_at else None,
         "completed_at": a.completed_at.isoformat() if a.completed_at else None,
     }
@@ -56,7 +57,8 @@ def _summary(db: Session, l: Lesson, attempt: LessonAttempt | None = None) -> di
     return {
         "id": l.id, "slug": l.slug, "title": l.title, "summary": l.summary or "", "level": l.level,
         "track": l.track, "topic": l.topic or "", "tags": l.tags, "minutes": l.minutes, "status": l.status,
-        "ai_policy": l.ai_policy, "hints_mode": l.hints_mode, "version": l.version, "author": l.author or "",
+        "ai_policy": l.ai_policy, "ai_locked": bool(l.ai_locked), "hints_mode": l.hints_mode,
+        "version": l.version, "author": l.author or "",
         "topology_summary": svc.topology_summary(l.topology_yaml), "task_count": len(l.tasks),
         "updated_at": l.updated_at.isoformat() if l.updated_at else None,
         "attempt": _attempt_out(db, attempt, l) if attempt else None,
@@ -202,13 +204,20 @@ def export_lesson(lesson_id: int, user=Depends(get_current_user), db: Session = 
 
 # --- attempts -------------------------------------------------------------------------------
 
+class StartIn(BaseModel):
+    ai_policy: Optional[str] = None          # the learner's choice of AI assistance
+
+
 @router.post("/lessons/{lesson_id}/start")
-def start_lesson(lesson_id: int, user=Depends(get_current_user), db: Session = Depends(get_db)):
+def start_lesson(lesson_id: int, body: Optional[StartIn] = None, user=Depends(get_current_user),
+                 db: Session = Depends(get_db)):
     l = _lesson(db, lesson_id)
     if l.status == "draft" and not user.is_admin:
         raise HTTPException(404, "Lesson not found")
     try:
         a, created = svc.start_attempt(db, l, user.username)
+        if body and body.ai_policy:
+            svc.set_ai_policy(l, a, body.ai_policy)
     except (svc.LessonError, svc.TopologyError) as e:
         raise HTTPException(400, str(e))
     db.commit()
@@ -227,6 +236,24 @@ def attempt_by_topology(topology_id: int, user=Depends(get_current_user), db: Se
     return {"lesson": {**_summary(db, l), "tasks": [_public_task(t) for t in l.tasks],
                        "sections": svc.content_sections(l.content_md)},
             "attempt": _attempt_out(db, a, l), "mine": a.username == user.username}
+
+
+class AiPolicyIn(BaseModel):
+    ai_policy: str
+
+
+@router.put("/lesson-attempts/{attempt_id}/ai-policy")
+def set_attempt_ai_policy(attempt_id: int, body: AiPolicyIn, user=Depends(get_current_user),
+                          db: Session = Depends(get_db)):
+    """The learner changes how much the AI assistant may help (unless locked)."""
+    a = _attempt(db, attempt_id, user)
+    l = _lesson(db, a.lesson_id)
+    try:
+        svc.set_ai_policy(l, a, body.ai_policy)
+    except svc.LessonError as e:
+        raise HTTPException(403 if l.ai_locked else 400, str(e))
+    db.commit()
+    return _attempt_out(db, a, l)
 
 
 @router.post("/lesson-attempts/{attempt_id}/check")

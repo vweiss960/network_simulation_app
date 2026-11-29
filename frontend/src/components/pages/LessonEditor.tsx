@@ -18,12 +18,12 @@ import { AI_HELP, AI_LABEL, HINTS_LABEL, LEVEL_LABEL, LEVELS, TRACK_LABEL, TRACK
 
 type Meta = {
   slug: string; title: string; summary: string; level: LessonLevel; track: LessonTrack; topic: string; tags: string[];
-  minutes: number; ai_policy: AIPolicy; hints_mode: HintsMode; status: 'draft' | 'published'; version: string; author: string;
+  minutes: number; ai_policy: AIPolicy; ai_locked: boolean; hints_mode: HintsMode; status: 'draft' | 'published'; version: string; author: string;
 };
 const EMPTY_TOPO = 'name: lab\nnodes: []\nlinks: []\n';
 const NEW_META: Meta = {
   slug: '', title: '', summary: '', level: 'beginner', track: 'general', topic: '', tags: [], minutes: 30,
-  ai_policy: 'hints', hints_mode: 'open', status: 'draft', version: '1.0', author: '',
+  ai_policy: 'hints', ai_locked: false, hints_mode: 'open', status: 'draft', version: '1.0', author: '',
 };
 const DEFAULT_HINTS: Record<LessonLevel, HintsMode> = { beginner: 'open', intermediate: 'on_request', advanced: 'none' };
 type Tab = 'details' | 'topology' | 'tasks' | 'content';
@@ -48,7 +48,7 @@ export default function LessonEditor() {
     const d = await api.getLesson(id, true);
     setDetail(d);
     setMeta({ slug: d.slug, title: d.title, summary: d.summary, level: d.level, track: d.track, topic: d.topic, tags: d.tags,
-              minutes: d.minutes, ai_policy: d.ai_policy, hints_mode: d.hints_mode, status: d.status, version: d.version, author: d.author });
+              minutes: d.minutes, ai_policy: d.ai_policy, ai_locked: !!d.ai_locked, hints_mode: d.hints_mode, status: d.status, version: d.version, author: d.author });
     setTopo(d.topology_yaml || EMPTY_TOPO);
     setTasks(d.tasks as LessonTask[]);
     setContent(d.content_md);
@@ -212,7 +212,12 @@ function Details({ meta, setMeta, onDelete }: { meta: Meta; setMeta: (m: Meta) =
         <div><label className={label}>AI assistance</label>
           <select className={field} value={meta.ai_policy} onChange={e => set('ai_policy', e.target.value as AIPolicy)}>
             {(['teach', 'hints', 'off'] as AIPolicy[]).map(p => <option key={p} value={p}>{AI_LABEL[p]}</option>)}</select>
-          <div className="text-[12px] text-slate-500 mt-1">{AI_HELP[meta.ai_policy]}</div></div>
+          <div className="text-[12px] text-slate-500 mt-1">{AI_HELP[meta.ai_policy]}</div>
+          <label className="flex items-center gap-2 mt-2 text-[12.5px] text-slate-700">
+            <input type="checkbox" checked={!meta.ai_locked} onChange={e => set('ai_locked', !e.target.checked)} />
+            Learners can change it (this is their default)
+          </label>
+          {meta.ai_locked && <div className="text-[11.5px] text-slate-500 mt-0.5">Locked: e.g. for an assessment, learners get exactly this setting.</div>}</div>
         <div><label className={label}>Hints &amp; solutions</label>
           <select className={field} value={meta.hints_mode} onChange={e => set('hints_mode', e.target.value as HintsMode)}>
             {(['open', 'on_request', 'none'] as HintsMode[]).map(h => <option key={h} value={h}>{HINTS_LABEL[h]}</option>)}</select>

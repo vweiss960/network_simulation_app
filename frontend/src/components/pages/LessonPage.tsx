@@ -8,7 +8,7 @@ import toast from 'react-hot-toast';
 import { ArrowLeft, Bot, Check, ChevronDown, ChevronRight, Download, FileCode2, Layers, Loader2, Pencil, Play, X } from 'lucide-react';
 import { api, downloadLesson } from '../../utils/api';
 import { useLabStore } from '../../stores/useLabStore';
-import type { LessonDetail, PublicTask } from '../../types';
+import type { AIPolicy, LessonDetail, PublicTask } from '../../types';
 import Markdown from '../agent/Markdown';
 import TopologyPreview from '../lesson/TopologyPreview';
 import { AI_HELP, AI_LABEL, DraftBadge, LevelBadge, TRACK_LABEL, TrackBadge } from '../lesson/meta';
@@ -22,6 +22,7 @@ export default function LessonPage() {
   const [starting, setStarting] = useState(false);
   const [yaml, setYaml] = useState(false);
   const [openSec, setOpenSec] = useState<number | null>(null);
+  const [aiChoice, setAiChoice] = useState<AIPolicy | null>(null);   // before Start: the learner's pick
 
   useEffect(() => {
     if (!lessonId) return;
@@ -51,11 +52,20 @@ export default function LessonPage() {
   const start = async () => {
     setStarting(true);
     try {
-      const r = await api.startLesson(l.id);
+      const r = await api.startLesson(l.id, l.ai_locked ? undefined : aiChoice ?? undefined);
       if (r.created) toast.success('Your lab is ready — deploy it to start');
       if (r.attempt.topology_id) openTopology(r.attempt.topology_id);
     } catch (e) { toast.error((e as Error).message); }
     finally { setStarting(false); }
+  };
+  const aiPolicy: AIPolicy = l.ai_locked ? l.ai_policy : (a?.ai_policy ?? aiChoice ?? l.ai_policy);
+  const chooseAi = async (p: AIPolicy) => {
+    if (l.ai_locked || p === aiPolicy) return;
+    if (!a) { setAiChoice(p); return; }               // applies when the lesson starts
+    try {
+      const att = await api.setLessonAiPolicy(a.id, p);
+      setL({ ...l, attempt: att });
+    } catch (e) { toast.error((e as Error).message); }
   };
   const missing = l.requires.filter(r => !r.ready);
   const tasks = l.tasks as PublicTask[];
@@ -214,12 +224,19 @@ export default function LessonPage() {
             </Side>
           )}
           <Side title="AI assistance">
-            <div className="flex p-1 rounded-lg bg-slate-100 mb-2">
+            <div className={`flex p-1 rounded-lg bg-slate-100 mb-2 ${l.ai_locked ? 'opacity-80' : ''}`} role="radiogroup">
               {(['teach', 'hints', 'off'] as const).map(p => (
-                <div key={p} className={`flex-1 text-center text-[12.5px] py-1 rounded-md ${l.ai_policy === p ? 'bg-white shadow-sm font-semibold text-slate-900' : 'text-slate-500'}`}>{AI_LABEL[p]}</div>
+                <button key={p} role="radio" aria-checked={aiPolicy === p} disabled={l.ai_locked}
+                  onClick={() => chooseAi(p)}
+                  className={`flex-1 text-center text-[12.5px] py-1 rounded-md transition-colors ${aiPolicy === p
+                    ? 'bg-white shadow-sm font-semibold text-slate-900' : 'text-slate-500'} ${l.ai_locked ? 'cursor-not-allowed' : 'hover:text-slate-800'}`}>
+                  {AI_LABEL[p]}</button>
               ))}
             </div>
-            <div className="text-[12.5px] text-slate-500 flex gap-1.5"><Bot size={14} className="shrink-0 mt-0.5" />{AI_HELP[l.ai_policy]}</div>
+            <div className="text-[12.5px] text-slate-500 flex gap-1.5"><Bot size={14} className="shrink-0 mt-0.5" />{AI_HELP[aiPolicy]}</div>
+            <div className="text-[11.5px] text-slate-400 mt-1">
+              {l.ai_locked ? 'Set by the author for this lesson.'
+                : `Your choice${aiPolicy === l.ai_policy ? " (the lesson's default)" : ''}; you can change it in the lab too.`}</div>
             <div className="text-[12.5px] text-slate-500 mt-1.5">{HINTS_TEXT[l.hints_mode]}</div>
           </Side>
           <Side title="Lesson files">

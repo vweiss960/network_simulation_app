@@ -255,8 +255,26 @@ def _new_convo(model: str, read_only: bool = False) -> llm.AgentConversation:
     but not change anything (no CHANGES tools)."""
     anthropic = llm.provider_of(model) == "anthropic"
     tools = [t for t in TOOLS if not (read_only and t["name"] in CHANGES)]
-    return llm.AgentConversation(model, tools + ([] if anthropic else [FETCH_DOC_TOOL]),
-                                 SERVER_TOOLS if anthropic else None)
+    convo = llm.AgentConversation(model, tools + ([] if anthropic else [FETCH_DOC_TOOL]),
+                                  SERVER_TOOLS if anthropic else None)
+    try:
+        convo.read_only = read_only
+    except AttributeError:
+        pass
+    return convo
+
+
+def _match_policy(session: "Session_") -> None:
+    """The learner can change the lesson's AI policy mid-conversation: give the
+    model the tools that policy allows (history kept)."""
+    try:
+        want = lesson_policy(session.topology_id) == "hints"
+    except Exception:                               # noqa: BLE001 — no lesson info: keep the tools
+        return
+    if getattr(session.convo, "read_only", want) != want:
+        fresh = _new_convo(session.model, read_only=want)
+        fresh.messages = session.convo.messages
+        session.convo = fresh
 
 
 # --- lessons ---------------------------------------------------------------------
@@ -276,7 +294,10 @@ def lesson_policy(topology_id: int) -> str | None:
         if not t or not t.lesson_id or t.lesson_role != "attempt":
             return None
         l = db.get(Lesson, t.lesson_id)
-        return l.ai_policy if l else None
+        if not l:
+            return None
+        from app.services import lessons as lesson_svc
+        return lesson_svc.effective_ai_policy(l, lesson_svc.attempt_for_topology(db, topology_id))
     finally:
         db.close()
 
@@ -300,8 +321,16 @@ _TROUBLESHOOT_RULES = (
 
 
 _POLICY_RULES = {
-    "teach": ("You are tutoring. Explain concepts and reasoning, show the commands and configuration, and you may "
-              "apply configuration when the learner asks — but explain what each part does so they learn it."),
+    "teach": ("You are this learner's tutor for the lesson. Teach, don't just do:\n"
+              "- Start from what they ask; check what they already know before a long explanation.\n"
+              "- Explain the concept and the WHY first (in plain words, tied to the devices in this lab), then the "
+              "configuration, then how to verify it with show commands. Use the lesson's own readings and terms.\n"
+              "- Work through the current task with them step by step. Prefer showing a command and having them "
+              "run it; you may run show commands yourself to illustrate what they should see.\n"
+              "- You may apply configuration when they ask you to, but explain every line first.\n"
+              "- After explaining, ask a short check question now and then (\"what do you expect R4's route table "
+              "to show now?\") and connect it to the exam objective.\n"
+              "- Keep each reply focused: one idea at a time, short paragraphs, then offer the next step."),
     "hints": ("You are a hint-giver, NOT a solver. You can read the lab (state, configs, show commands, pings) "
               "but you cannot change it, and you must not write out the configuration that solves a task. Diagnose "
               "with show commands, then nudge: point at the concept, the command family or the mistake (e.g. "
@@ -333,9 +362,10 @@ def lesson_prompt(topology_id: int) -> str:
         if not l:
             return ""
         res = a.results
+        policy = lesson_svc.effective_ai_policy(l, a)
         lines = [f"\n\n# This lab is a lesson: {l.title}",
                  f"Level: {l.level}. Track: {l.track.replace('_', ' ')}. {l.summary or ''}".strip(),
-                 _POLICY_RULES.get(l.ai_policy, ""), "", "Tasks (in order):"]
+                 _POLICY_RULES.get(policy, ""), "", "Tasks (in order):"]
         current = None
         for i, t in enumerate(l.tasks, 1):
             r = res.get(t["id"])
@@ -351,6 +381,9 @@ def lesson_prompt(topology_id: int) -> str:
                 lines.append("Its last check found: " + "; ".join(f"{c['describe']}: {c.get('detail')}" for c in fails))
         else:
             lines += ["", "Every task has passed: help the learner explore or review."]
+        if policy == "teach" and (l.content_md or "").strip():
+            # The lesson's readings: teach from them (same terms, same examples).
+            lines += ["", "## The lesson's readings (teach from these)", l.content_md.strip()[:24000]]
         lines.append("Answer in the context of this lesson and its devices.")
         return "\n".join(lines)
     except Exception:
@@ -507,6 +540,7 @@ def run_and_save(session: Session_, user_text: str, username: str, emit: Emit | 
 def run(session: Session_, user_text: str, username: str, emit: Emit) -> None:
     """Run one user message to completion, emitting UI events:
     text {delta} · status {text} · tool {id, name, label, state, summary} · lab_changed · error."""
+    _match_policy(session)
     convo = session.convo
     convo.add_user(user_text)
     system = SYSTEM_PROMPT + lesson_prompt(session.topology_id)

@@ -27,7 +27,8 @@ class Lesson(Base):
     topic = Column(String, default="")
     tags_json = Column(Text, default="[]")
     minutes = Column(Integer, default=30)
-    ai_policy = Column(String, default="hints")         # teach | hints | off
+    ai_policy = Column(String, default="hints")         # teach | hints | off — the default for learners
+    ai_locked = Column(Integer, default=0)              # 1: learners can't change it (assessments)
     hints_mode = Column(String, default="on_request")   # open | on_request | none
     status = Column(String, default="draft")            # draft | published
     version = Column(String, default="1.0")
@@ -67,6 +68,7 @@ class LessonAttempt(Base):
     topology_id = Column(Integer, ForeignKey("topologies.id", ondelete="SET NULL"), nullable=True, index=True)
     results_json = Column(Text, default="{}")            # task id → {passed, checked_at, checks: [...]}
     hints_json = Column(Text, default="{}")              # task id → hints revealed (count)
+    ai_policy = Column(String, default="")               # the learner's choice; "" = the lesson's default
     started_at = Column(DateTime, server_default=func.now())
     completed_at = Column(DateTime, nullable=True)
 

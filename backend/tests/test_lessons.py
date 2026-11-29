@@ -267,3 +267,34 @@ def test_linux_host_startup_runs_as_exec():
     assert cmds == ["sh -c 'ip addr add 10.0.0.1/24 dev eth1'", "sh -c 'ip route add 10.0.0.0/8 via 10.0.0.254'"]
     assert linux_exec_commands("linux", "plabs/frr:latest", "x") is None
     assert linux_exec_commands("cisco_xrd", "xrd", "x") is None
+
+
+def test_learner_chooses_ai_policy_unless_locked(client, db, ospf):
+    """The lesson's AI policy is the default; a learner may pick another one
+    at Start or later, unless the author locked it (an assessment)."""
+    r = client.post(f"/api/lessons/{ospf.id}/start", json={"ai_policy": "teach"}).json()
+    att = r["attempt"]
+    assert att["ai_policy"] == "teach"
+    assert lab_agent.lesson_policy(att["topology_id"]) == "teach"
+    block = lab_agent.lesson_prompt(att["topology_id"])
+    assert "tutor" in block and "The lesson's readings" in block
+    assert client.put(f"/api/lesson-attempts/{att['id']}/ai-policy", json={"ai_policy": "off"}).json()["ai_policy"] == "off"
+    assert client.post(f"/api/topologies/{att['topology_id']}/agent/chat", json={"message": "hi"}).status_code == 403
+    assert client.put(f"/api/lesson-attempts/{att['id']}/ai-policy", json={"ai_policy": "nope"}).status_code == 400
+    ospf.ai_locked = 1
+    db.commit()
+    assert client.put(f"/api/lesson-attempts/{att['id']}/ai-policy", json={"ai_policy": "teach"}).status_code == 403
+    # Locked: the lesson's own policy applies whatever was chosen before.
+    assert lab_agent.lesson_policy(att["topology_id"]) == ospf.ai_policy
+    detail = client.get(f"/api/lessons/{ospf.id}").json()
+    assert detail["ai_locked"] is True
+
+
+def test_agent_tools_follow_a_policy_change(db, monkeypatch):
+    sess = lab_agent.Session_(id="p1", topology_id=1, model="claude-opus-5-5",
+                              convo=lab_agent._new_convo("claude-opus-5-5", read_only=True))
+    sess.convo.messages = [{"role": "user", "content": "earlier"}]
+    monkeypatch.setattr(lab_agent, "lesson_policy", lambda tid: "teach")
+    lab_agent._match_policy(sess)
+    names = [t["name"] for t in sess.convo.tools]
+    assert "apply_config" in names and sess.convo.messages == [{"role": "user", "content": "earlier"}]

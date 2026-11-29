@@ -277,9 +277,16 @@ nav shows one **Learning** menu (Curricula — soon —, Modules, Lessons, Troub
   `plabs/frr` includes wpa_supplicant 2.10 built with `macsec_linux`, patched so
   `MKA_EAPOL_BCAST=1` sends MKPDUs to broadcast (Cisco `eapol destination-address
   broadcast-address`): VXLAN switches drop EAPoL to 01:80:c2:00:00:03.
-- AI policy: the lab agent appends a lesson block (tasks + progress + rules)
-  to its system prompt; `hints` drops the change tools; `off` → 403 + no Ask
-  AI bar. Frontend: `pages/LessonsPage`, `LessonPage`, `LessonEditor`,
+- AI policy: the lesson's `ai_policy` is the learner's **default**; they pick
+  Teach / Hints only / Off on the lesson page (sent with Start) or in the lesson
+  panel (`PUT /lesson-attempts/{id}/ai-policy` → `LessonAttempt.ai_policy`)
+  unless the author set `ai_locked` (assessments). `lessons.effective_ai_policy`
+  is what the agent, the topology's `lesson_ai_policy` and the prompt use. The
+  lab agent appends a lesson block (tasks + progress + rules) to its system
+  prompt; `teach` = tutor rules + the lesson's readings (content.md); `hints`
+  drops the change tools (`_match_policy` swaps tools when the learner changes
+  it mid-chat); `off` → 403 + no Ask AI bar. The panel's "Teach me" / "Ask for a
+  nudge" buttons send a task prompt to the chat. Frontend: `pages/LessonsPage`, `LessonPage`, `LessonEditor`,
   `workspace/LessonPanel` (+ `AuthoringBar`), `lesson/TopologyPreview`, `lesson/meta`.
 - Offline check of a pack (no app, no JWT — builds the topology straight in containerlab,
   applies starting configs, then each task's solution and polls its checks with the app's

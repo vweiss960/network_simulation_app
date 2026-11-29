@@ -7,13 +7,15 @@
 import { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
-  ArrowLeft, BookOpen, Check, ChevronDown, ChevronRight, Eye, Lightbulb, ListChecks, Loader2, Play, RotateCcw, Save, Trophy, X,
+  ArrowLeft, BookOpen, Check, ChevronDown, ChevronRight, Eye, GraduationCap, Lightbulb, ListChecks, Loader2, Play, RotateCcw,
+  Save, Sparkles, Trophy, X,
 } from 'lucide-react';
+import { useAgentStore } from '../../stores/useAgentStore';
 import { api, type LessonPanelData } from '../../utils/api';
 import { useLabStore } from '../../stores/useLabStore';
-import type { LessonAttempt, TaskResult } from '../../types';
+import type { AIPolicy, LessonAttempt, TaskResult } from '../../types';
 import Markdown from '../agent/Markdown';
-import { LevelBadge } from '../lesson/meta';
+import { AI_HELP, AI_LABEL, LevelBadge } from '../lesson/meta';
 
 export default function LessonPanel({ onClose }: { onClose: () => void }) {
   const { currentTopologyId, lab, deploy, busy, refreshTopology, pollLab } = useLabStore();
@@ -41,6 +43,15 @@ export default function LessonPanel({ onClose }: { onClose: () => void }) {
 
   const { lesson, attempt } = data;
   const setAttempt = (a: LessonAttempt) => setData(d => (d ? { ...d, attempt: a } : d));
+  const ai: AIPolicy = attempt.ai_policy ?? lesson.ai_policy;
+  const setAi = async (p: AIPolicy) => {
+    if (lesson.ai_locked || p === ai) return;
+    try {
+      setAttempt(await api.setLessonAiPolicy(attempt.id, p));
+      useLabStore.getState().refreshTopology();       // shows / hides the Ask AI bar
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const askAi = (text: string) => useAgentStore.getState().send(text);
   const deployed = !!lab && !['idle', 'stopped'].includes(lab.status);
   const pct = attempt.total ? Math.round((100 * attempt.passed) / attempt.total) : 0;
 
@@ -105,6 +116,16 @@ export default function LessonPanel({ onClose }: { onClose: () => void }) {
             <button onClick={restart} disabled={resetting} className="ml-1 underline font-semibold hover:text-amber-100">Restart with the new version</button>
           </div>
         )}
+        <div className="mt-2 flex items-center gap-2" title={lesson.ai_locked ? 'Set by the author for this lesson' : AI_HELP[ai]}>
+          <span className="flex items-center gap-1 text-[11.5px] text-surface-400"><Sparkles size={12} /> AI</span>
+          <div className="flex flex-1 p-0.5 rounded-md bg-surface-800 border border-surface-700">
+            {(['teach', 'hints', 'off'] as const).map(p => (
+              <button key={p} onClick={() => setAi(p)} disabled={lesson.ai_locked}
+                className={`flex-1 text-[11.5px] py-0.5 rounded ${ai === p ? 'bg-surface-600 text-white font-semibold'
+                  : 'text-surface-400 hover:text-surface-200'} disabled:cursor-not-allowed`}>{AI_LABEL[p]}</button>
+            ))}
+          </div>
+        </div>
         <div className="mt-2 flex gap-1">
           <Tab on={view === 'tasks'} onClick={() => setView('tasks')}><ListChecks size={13} /> Tasks</Tab>
           {lesson.sections.length > 0 && <Tab on={view === 'readings'} onClick={() => setView('readings')}><BookOpen size={13} /> Readings</Tab>}
@@ -193,6 +214,20 @@ export default function LessonPanel({ onClose }: { onClose: () => void }) {
                             <button onClick={() => hint(t.id)}
                               className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-surface-700 hover:bg-surface-600 text-[12.5px] text-surface-100">
                               <Lightbulb size={13} /> Hint ({t.hint_count - hints.length} left)
+                            </button>
+                          )}
+                          {ai === 'teach' && (
+                            <button onClick={() => askAi(`Teach me task ${i + 1}: "${t.title}". Start with the concepts I need and why, then walk me through it step by step on this lab's devices.`)}
+                              title="Open the chat and have the AI tutor teach you this task"
+                              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-violet-600/80 hover:bg-violet-500 text-[12.5px] text-white">
+                              <GraduationCap size={13} /> Teach me
+                            </button>
+                          )}
+                          {ai === 'hints' && (
+                            <button onClick={() => askAi(`I'm stuck on task ${i + 1}: "${t.title}". Look at the lab and give me a nudge, not the answer.`)}
+                              title="Ask the AI to look at your lab and nudge you"
+                              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-surface-700 hover:bg-surface-600 text-[12.5px] text-surface-100">
+                              <Sparkles size={13} /> Ask for a nudge
                             </button>
                           )}
                           {lesson.hints_mode !== 'none' && t.has_solution && !solution[t.id] && (

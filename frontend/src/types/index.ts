@@ -40,12 +40,16 @@ export interface LessonAttempt {
   results: Record<string, TaskResult>; passed: number; total: number;
   /** Hints the learner may see now, per task. */
   hints: Record<string, string[]>;
+  /** The AI assistance in force for this attempt (the learner's choice or the lesson's default). */
+  ai_policy?: AIPolicy;
   started_at: string | null; completed_at: string | null;
 }
 
 export interface LessonSummary {
   id: number; slug: string; title: string; summary: string; level: LessonLevel; track: LessonTrack;
   topic: string; tags: string[]; minutes: number; status: 'draft' | 'published'; ai_policy: AIPolicy;
+  /** The author fixed the AI assistance (learners can't change it). */
+  ai_locked?: boolean;
   hints_mode: HintsMode; version: string; author: string; topology_summary: string; task_count: number;
   updated_at: string | null; attempt: LessonAttempt | null;
 }

@@ -11,7 +11,7 @@ export const TRACK_LABEL: Record<LessonTrack, string> = {
 };
 export const AI_LABEL: Record<AIPolicy, string> = { teach: 'Teach', hints: 'Hints only', off: 'Off' };
 export const AI_HELP: Record<AIPolicy, string> = {
-  teach: 'The assistant explains concepts and can configure devices when asked.',
+  teach: 'A tutor in the chat: teaches from the lesson, walks you through each task, and can configure devices when you ask.',
   hints: 'The assistant can look at the lab and nudge, but never applies config or gives the full answer.',
   off: 'The assistant is turned off in this lesson.',
 };

@@ -42,8 +42,9 @@ def _lesson_policy(db: Session, t: Topology):
     if not t.lesson_id or t.lesson_role != "attempt":
         return None
     from app.models.lesson import Lesson
+    from app.services import lessons as lesson_svc
     l = db.get(Lesson, t.lesson_id)
-    return l.ai_policy if l else None
+    return lesson_svc.effective_ai_policy(l, lesson_svc.attempt_for_topology(db, t.id)) if l else None
 
 
 def _get(db: Session, topology_id: int) -> Topology:

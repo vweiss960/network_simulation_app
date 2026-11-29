@@ -283,7 +283,10 @@ export const api = {
   updateLesson: (id: number, body: LessonPayload) => request<LessonSummary>(`/lessons/${id}`, json('PUT', body)),
   validateLesson: (body: LessonPayload) => request<{ errors: string[] }>('/lessons/validate', json('POST', body)),
   deleteLesson: (id: number) => request<{ ok: boolean }>(`/lessons/${id}`, json('DELETE')),
-  startLesson: (id: number) => request<{ attempt: LessonAttempt; created: boolean }>(`/lessons/${id}/start`, json('POST')),
+  startLesson: (id: number, ai_policy?: string) =>
+    request<{ attempt: LessonAttempt; created: boolean }>(`/lessons/${id}/start`, json('POST', ai_policy ? { ai_policy } : {})),
+  setLessonAiPolicy: (aid: number, ai_policy: string) =>
+    request<LessonAttempt>(`/lesson-attempts/${aid}/ai-policy`, json('PUT', { ai_policy })),
   lessonForTopology: (tid: number) => request<LessonPanelData>(`/lesson-attempts/by-topology/${tid}`),
   checkLessonTask: (aid: number, task?: string) =>
     request<{ ran: Record<string, TaskResult>; attempt: LessonAttempt }>(
