@@ -6,7 +6,7 @@ import type { ConsoleTab } from '../components/LabConsoleDrawer';
 
 export type Selection = { type: 'node' | 'link'; id: number } | { type: 'annotation'; id: string } | null;
 export type CanvasTool = 'select' | 'group' | 'text' | 'note';
-export type Page = 'labs' | 'workspace' | 'images' | 'templates' | 'network' | 'users' | 'lessons' | 'lesson' | 'lessonEdit' | 'modules' | 'module' | 'moduleEdit' | 'troubleshooting' | 'scenario';
+export type Page = 'labs' | 'workspace' | 'images' | 'templates' | 'network' | 'users' | 'lessons' | 'lesson' | 'lessonEdit' | 'lessonPlay' | 'modules' | 'module' | 'moduleEdit' | 'troubleshooting' | 'scenario';
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -44,6 +44,8 @@ interface LabStore {
   /** The lesson shown on the 'lesson' / 'lessonEdit' pages (null = a new lesson in the editor). */
   lessonId: number | null;
   openLesson: (id: number) => void;
+  /** A concept lesson's player (readings + knowledge checks, no lab). */
+  playLesson: (id: number) => void;
   editLesson: (id: number | null) => void;
   moduleId: number | null;
   openModule: (id: number) => void;
@@ -125,6 +127,7 @@ export const useLabStore = create<LabStore>((set, get) => ({
 
   lessonId: null,
   openLesson: (lessonId) => set({ page: 'lesson', lessonId }),
+  playLesson: (lessonId) => set({ page: 'lessonPlay', lessonId }),
   editLesson: (lessonId) => set({ page: 'lessonEdit', lessonId }),
   moduleId: null,
   openModule: (moduleId) => set({ page: 'module', moduleId }),

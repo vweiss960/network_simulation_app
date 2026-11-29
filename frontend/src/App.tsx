@@ -11,6 +11,7 @@ import NetworkPage from './components/pages/NetworkPage';
 import Workspace from './components/workspace/Workspace';
 import LessonsPage from './components/pages/LessonsPage';
 import LessonPage from './components/pages/LessonPage';
+import ConceptPlayer from './components/pages/ConceptPlayer';
 import LessonEditor from './components/pages/LessonEditor';
 import ModulesPage from './components/pages/ModulesPage';
 import ModulePage from './components/pages/ModulePage';
@@ -26,7 +27,7 @@ const NAV_MAIN: { page: Page; label: string; also?: Page[] }[] = [{ page: 'labs'
 const LEARNING: { page: Page | null; label: string; hint: string; icon: React.ReactNode; also: Page[] }[] = [
   { page: null, label: 'Curricula', hint: 'Coming soon: modules in a path to a goal', icon: <Route size={16} />, also: [] },
   { page: 'modules', label: 'Modules', hint: 'Lessons grouped by topic or blueprint section', icon: <Layers size={16} />, also: ['module', 'moduleEdit'] },
-  { page: 'lessons', label: 'Lessons', hint: 'Single labs with graded tasks', icon: <BookOpen size={16} />, also: ['lesson', 'lessonEdit'] },
+  { page: 'lessons', label: 'Lessons', hint: 'Single labs with graded tasks', icon: <BookOpen size={16} />, also: ['lesson', 'lessonEdit', 'lessonPlay'] },
   { page: 'troubleshooting', label: 'Troubleshooting', hint: 'Chaos breaks a working network — you find and fix it', icon: <Siren size={16} />, also: ['scenario'] },
 ];
 const LEARNING_PAGES = LEARNING.flatMap(l => (l.page ? [l.page, ...l.also] : []));
@@ -75,6 +76,7 @@ export default function App() {
           : shown === 'users' ? <div className="max-w-4xl mx-auto p-6"><UserManagementPanel /></div>
           : shown === 'lessons' ? <LessonsPage />
           : shown === 'lesson' ? <LessonPage />
+          : shown === 'lessonPlay' ? <ConceptPlayer />
           : shown === 'lessonEdit' ? <LessonEditor />
           : shown === 'modules' ? <ModulesPage />
           : shown === 'module' ? <ModulePage />

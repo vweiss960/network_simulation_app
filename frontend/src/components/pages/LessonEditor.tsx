@@ -18,12 +18,12 @@ import { AI_HELP, AI_LABEL, HINTS_LABEL, LEVEL_LABEL, LEVELS, TRACK_LABEL, TRACK
 
 type Meta = {
   slug: string; title: string; summary: string; level: LessonLevel; track: LessonTrack; topic: string; tags: string[];
-  minutes: number; ai_policy: AIPolicy; ai_locked: boolean; hints_mode: HintsMode; status: 'draft' | 'published'; version: string; author: string;
+  minutes: number; kind: 'lab' | 'concept'; ai_policy: AIPolicy; ai_locked: boolean; hints_mode: HintsMode; status: 'draft' | 'published'; version: string; author: string;
 };
 const EMPTY_TOPO = 'name: lab\nnodes: []\nlinks: []\n';
 const NEW_META: Meta = {
   slug: '', title: '', summary: '', level: 'beginner', track: 'general', topic: '', tags: [], minutes: 30,
-  ai_policy: 'hints', ai_locked: false, hints_mode: 'open', status: 'draft', version: '1.0', author: '',
+  kind: 'lab', ai_policy: 'hints', ai_locked: false, hints_mode: 'open', status: 'draft', version: '1.0', author: '',
 };
 const DEFAULT_HINTS: Record<LessonLevel, HintsMode> = { beginner: 'open', intermediate: 'on_request', advanced: 'none' };
 type Tab = 'details' | 'topology' | 'tasks' | 'content';
@@ -48,7 +48,7 @@ export default function LessonEditor() {
     const d = await api.getLesson(id, true);
     setDetail(d);
     setMeta({ slug: d.slug, title: d.title, summary: d.summary, level: d.level, track: d.track, topic: d.topic, tags: d.tags,
-              minutes: d.minutes, ai_policy: d.ai_policy, ai_locked: !!d.ai_locked, hints_mode: d.hints_mode, status: d.status, version: d.version, author: d.author });
+              minutes: d.minutes, kind: d.kind ?? 'lab', ai_policy: d.ai_policy, ai_locked: !!d.ai_locked, hints_mode: d.hints_mode, status: d.status, version: d.version, author: d.author });
     setTopo(d.topology_yaml || EMPTY_TOPO);
     setTasks(d.tasks as LessonTask[]);
     setContent(d.content_md);
@@ -131,7 +131,7 @@ export default function LessonEditor() {
         )}
 
         <div className="flex gap-1 mb-4 border-b border-slate-300">
-          {(['details', 'topology', 'tasks', 'content'] as Tab[]).map(t => (
+          {(['details', 'topology', 'tasks', 'content'] as Tab[]).filter(t => !(t === 'topology' && meta.kind === 'concept')).map(t => (
             <button key={t} onClick={() => setTab(t)}
               className={`px-4 py-2 text-sm -mb-px border-b-2 ${tab === t ? 'border-blue-600 text-blue-700 font-semibold' : 'border-transparent text-slate-600 hover:text-slate-900'}`}>
               {t === 'details' ? 'Details' : t === 'topology' ? 'Topology' : t === 'tasks' ? `Tasks (${tasks.length})` : 'Content'}
@@ -162,7 +162,7 @@ export default function LessonEditor() {
             </details>
           </Panel>
         )}
-        {tab === 'tasks' && <TasksEditor tasks={tasks} setTasks={change(setTasks)} devices={devices} />}
+        {tab === 'tasks' && <TasksEditor tasks={tasks} setTasks={change(setTasks)} devices={devices} concept={meta.kind === 'concept'} />}
         {tab === 'content' && (
           <Panel>
             <div className="text-[13px] text-slate-600 mb-2">Markdown. Each <code className="text-[12px] bg-slate-100 px-1 rounded">## heading</code> starts a reading the learner opens on its own.</div>
@@ -192,6 +192,10 @@ function Details({ meta, setMeta, onDelete }: { meta: Meta; setMeta: (m: Meta) =
           <input className={field} value={meta.title} onChange={e => set('title', e.target.value)} placeholder="OSPF multi-area and area types" /></div>
         <div className="md:col-span-2"><label className={label}>Summary</label>
           <textarea className={`${field} h-20`} value={meta.summary} onChange={e => set('summary', e.target.value)} /></div>
+        <div><label className={label}>Kind</label>
+          <select className={field} value={meta.kind} onChange={e => set('kind', e.target.value as Meta['kind'])}>
+            <option value="lab">Lab lesson: tasks checked on live devices</option>
+            <option value="concept">Concept lesson: readings + knowledge checks, no lab</option></select></div>
         <div><label className={label}>Level</label>
           <select className={field} value={meta.level} onChange={e => {
             const level = e.target.value as LessonLevel;
@@ -244,14 +248,46 @@ const CHECK_HELP: Record<LessonCheck['type'], string> = {
   cli: 'Run a command and test its output.',
   ping: 'Ping from a device; pass at a minimum success rate.',
   config: 'Test the device\'s running configuration.',
+  traffic: 'A traffic generator\'s live stats (rate, loss, DSCP).',
+  choice: 'Multiple choice: one or several correct options.',
+  order: 'Put items in the correct order.',
+  match: 'Match each left item to its right item.',
+  scenario: 'A design question answered in free text, graded by the AI against a rubric.',
 };
+// Starting points for concept checks (edited as JSON).
+const CONCEPT_TEMPLATES: Record<string, LessonCheck> = {
+  choice: { type: 'choice', question: 'Question?', options: ['Option A', 'Option B', 'Option C'], answer: 0, explain: 'Why A is right.' } as LessonCheck,
+  order: { type: 'order', prompt: 'Put these in order.', items: ['First', 'Second', 'Third'], explain: '' } as LessonCheck,
+  match: { type: 'match', prompt: 'Match each term.', pairs: [['Term 1', 'Meaning 1'], ['Term 2', 'Meaning 2']], explain: '' } as LessonCheck,
+  scenario: { type: 'scenario', prompt: 'A design question…', rubric: ['A point a good answer covers'], model_answer: 'The model answer.', min_score: 70 } as LessonCheck,
+};
+
+function ConceptCheckEditor({ c, onChange, onDelete }: { c: LessonCheck; onChange: (c: LessonCheck) => void; onDelete: () => void }) {
+  const [text, setText] = useState(() => JSON.stringify(c, null, 2));
+  const [err, setErr] = useState('');
+  return (
+    <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+      <div className="flex items-center justify-between mb-1">
+        <span className="text-[12.5px] font-semibold text-slate-700">{c.type} <span className="font-normal text-slate-500">· {CHECK_HELP[c.type]}</span></span>
+        <IconBtn title="Delete check" onClick={onDelete}><Trash2 size={14} className="text-red-600" /></IconBtn>
+      </div>
+      <textarea className={`${field} h-48 font-mono text-[12px]`} spellCheck={false} value={text}
+        onChange={e => {
+          setText(e.target.value);
+          try { const v = JSON.parse(e.target.value); setErr(''); onChange(v); } catch (x) { setErr((x as Error).message); }
+        }} />
+      {err && <div className="text-[11.5px] text-red-600 mt-1">Not valid JSON yet: {err}</div>}
+    </div>
+  );
+}
 const EXPECT_KINDS = ['regex', 'contains', 'not_regex', 'not_contains'] as const;
 
 function newTask(n: number): LessonTask {
   return { id: `task-${n}`, title: '', body: '', hints: [], solution: {}, checks: [] };
 }
 
-function TasksEditor({ tasks, setTasks, devices }: { tasks: LessonTask[]; setTasks: (t: LessonTask[]) => void; devices: string[] }) {
+function TasksEditor({ tasks, setTasks, devices, concept = false }:
+  { tasks: LessonTask[]; setTasks: (t: LessonTask[]) => void; devices: string[]; concept?: boolean }) {
   const [sel, setSel] = useState(0);
   const t = tasks[sel];
   const update = (patch: Partial<LessonTask>) => setTasks(tasks.map((x, i) => (i === sel ? { ...x, ...patch } : x)));
@@ -299,6 +335,21 @@ function TasksEditor({ tasks, setTasks, devices }: { tasks: LessonTask[]; setTas
           </div>
           <BodyField value={t.body} onChange={body => update({ body })} />
 
+          {concept ? (
+          <Section title="Knowledge checks" help="Every check must be answered correctly for the task to pass. Answers are never sent to the learner.">
+            {t.checks.map((c, i) => (
+              <ConceptCheckEditor key={`${sel}-${i}-${t.checks.length}`} c={c}
+                onChange={nc => update({ checks: t.checks.map((x, j) => (j === i ? nc : x)) })}
+                onDelete={() => update({ checks: t.checks.filter((_, j) => j !== i) })} />
+            ))}
+            <div className="flex flex-wrap gap-3">
+              {Object.keys(CONCEPT_TEMPLATES).map(k => (
+                <button key={k} onClick={() => update({ checks: [...t.checks, { ...CONCEPT_TEMPLATES[k] }] })}
+                  className="flex items-center gap-1.5 text-[13px] text-blue-700 hover:underline"><Plus size={14} /> {k}</button>
+              ))}
+            </div>
+          </Section>
+          ) : (
           <Section title="Checks" help="Every check must pass for the task to pass. Devices are names from the topology.">
             {t.checks.map((c, i) => (
               <CheckEditor key={i} c={c} devices={devices}
@@ -308,6 +359,7 @@ function TasksEditor({ tasks, setTasks, devices }: { tasks: LessonTask[]; setTas
             <button onClick={() => update({ checks: [...t.checks, { type: 'route', device: devices[0] ?? '', prefix: '', present: true }] })}
               className="flex items-center gap-1.5 text-[13px] text-blue-700 hover:underline"><Plus size={14} /> Add check</button>
           </Section>
+          )}
 
           <Section title="Hints" help="Revealed one at a time (or all, for beginner lessons).">
             {t.hints.map((h, i) => (
@@ -319,7 +371,7 @@ function TasksEditor({ tasks, setTasks, devices }: { tasks: LessonTask[]; setTas
             <button onClick={() => update({ hints: [...t.hints, ''] })} className="flex items-center gap-1.5 text-[13px] text-blue-700 hover:underline"><Plus size={14} /> Add hint</button>
           </Section>
 
-          <Section title="Reference solution" help="Config per device that solves the task: shown on request, and used by the solve test.">
+          {!concept && <Section title="Reference solution" help="Config per device that solves the task: shown on request, and used by the solve test.">
             {Object.entries(t.solution).map(([dev, cfg]) => (
               <div key={dev} className="mb-2">
                 <div className="flex items-center justify-between"><span className="text-[13px] font-semibold">{dev}</span>
@@ -333,7 +385,7 @@ function TasksEditor({ tasks, setTasks, devices }: { tasks: LessonTask[]; setTas
               <option value="">+ Add a device's solution…</option>
               {devices.filter(d => !(d in t.solution)).map(d => <option key={d} value={d}>{d}</option>)}
             </select>
-          </Section>
+          </Section>}
         </Panel>
       )}
     </div>

@@ -135,12 +135,13 @@ export default function LessonsPage() {
                   <div className="flex items-center gap-2">
                     <span className="font-semibold text-[14px] text-slate-900 truncate">{l.title}</span>
                     {l.status === 'draft' && <DraftBadge />}
+                    {l.kind === 'concept' && <span className="text-[10.5px] font-semibold uppercase tracking-wider text-violet-700 bg-violet-50 px-1.5 py-0.5 rounded">Concept</span>}
                   </div>
                   <div className="text-[12.5px] text-slate-500 truncate">{l.topic}{l.tags.length ? ` · ${l.tags.slice(0, 4).map(t => '#' + t).join(' ')}` : ''}</div>
                 </div>
                 <div><LevelBadge level={l.level} /></div>
                 <div><TrackBadge track={l.track} /></div>
-                <div className="text-[13px] text-slate-600 truncate">{l.topology_summary || '—'}</div>
+                <div className="text-[13px] text-slate-600 truncate">{l.kind === 'concept' ? 'No lab: readings + checks' : l.topology_summary || '—'}</div>
                 <div className="text-[13px] text-slate-600">{l.task_count}</div>
                 <div className="text-[13px] text-slate-600">{l.minutes} min</div>
                 <div className="text-right">

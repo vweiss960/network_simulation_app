@@ -148,6 +148,15 @@ export async function streamAgentChat(tid: number, body: { message: string; conv
   return readAgentStream(res, onEvent);
 }
 
+/** A concept lesson's AI tutor (SSE: text / status / error / done). */
+export async function streamLessonTutor(aid: number, body: { message: string; model?: string },
+                                        onEvent: (e: AgentEvent) => void, signal?: AbortSignal): Promise<void> {
+  const res = await fetch(`${BASE}/lesson-attempts/${aid}/tutor`, {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify(body), signal,
+  });
+  return readAgentStream(res, onEvent);
+}
+
 /** Follow a conversation: a snapshot of it, then its running request's events. */
 export async function attachAgentConversation(tid: number, cid: string, onEvent: (e: AgentEvent) => void,
                                               signal?: AbortSignal): Promise<void> {
@@ -285,6 +294,9 @@ export const api = {
   deleteLesson: (id: number) => request<{ ok: boolean }>(`/lessons/${id}`, json('DELETE')),
   startLesson: (id: number, ai_policy?: string) =>
     request<{ attempt: LessonAttempt; created: boolean }>(`/lessons/${id}/start`, json('POST', ai_policy ? { ai_policy } : {})),
+  answerLessonTask: (aid: number, task: string, answers: unknown[]) =>
+    request<{ result: TaskResult; attempt: LessonAttempt }>(`/lesson-attempts/${aid}/answer`, json('POST', { task, answers })),
+  stopTutor: (aid: number) => request<{ ok: boolean }>(`/lesson-attempts/${aid}/tutor/stop`, json('POST')),
   setLessonAiPolicy: (aid: number, ai_policy: string) =>
     request<LessonAttempt>(`/lesson-attempts/${aid}/ai-policy`, json('PUT', { ai_policy })),
   lessonForTopology: (tid: number) => request<LessonPanelData>(`/lesson-attempts/by-topology/${tid}`),

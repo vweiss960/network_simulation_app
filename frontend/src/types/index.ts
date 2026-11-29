@@ -28,7 +28,11 @@ export type LessonTrack = 'enterprise' | 'service_provider' | 'data_center' | 'a
 export type AIPolicy = 'teach' | 'hints' | 'off';
 export type HintsMode = 'open' | 'on_request' | 'none';
 
-export interface CheckResult { ok: boolean; describe: string; detail: string; output: string }
+export interface CheckResult {
+  ok: boolean; describe: string; detail: string; output: string;
+  /** Concept checks: the explanation once answered correctly; a scenario's AI feedback and score. */
+  feedback?: string; score?: number | null;
+}
 export interface TaskResult {
   passed: boolean; checked_at: number; checks: CheckResult[];
   /** Passed earlier; later tasks have since changed what it checked (it stays passed). */
@@ -46,7 +50,9 @@ export interface LessonAttempt {
 }
 
 export interface LessonSummary {
-  id: number; slug: string; title: string; summary: string; level: LessonLevel; track: LessonTrack;
+  id: number;
+  /** lab: a lab with checks on live devices; concept: readings + knowledge checks, no lab. */
+  kind?: 'lab' | 'concept'; slug: string; title: string; summary: string; level: LessonLevel; track: LessonTrack;
   topic: string; tags: string[]; minutes: number; status: 'draft' | 'published'; ai_policy: AIPolicy;
   /** The author fixed the AI assistance (learners can't change it). */
   ai_locked?: boolean;
@@ -55,13 +61,21 @@ export interface LessonSummary {
 }
 
 /** A task as the learner sees it before revealing anything. */
+/** What a learner sees of a check: for concept lessons, the question (never the answer). */
+export interface PublicCheck {
+  type: string; describe: string;
+  question?: string; options?: string[]; multi?: boolean;      // choice
+  prompt?: string; items?: string[];                           // order (shuffled) / scenario
+  lefts?: string[]; rights?: string[];                         // match (rights shuffled)
+}
+
 export interface PublicTask {
   id: string; title: string; body: string; hint_count: number; has_solution: boolean;
-  checks: { type: string; describe: string }[];
+  checks: PublicCheck[];
 }
 
 export type LessonCheck = {
-  type: 'cli' | 'route' | 'ping' | 'config'; describe?: string;
+  type: 'cli' | 'route' | 'ping' | 'config' | 'traffic' | 'choice' | 'order' | 'match' | 'scenario'; describe?: string;
   device?: string; command?: string; expect?: Record<string, string | number | boolean>[];
   prefix?: string; protocol?: string; present?: boolean;
   from?: string; to?: string; count?: number; source?: string; min_success?: number;

@@ -12,6 +12,7 @@ A lesson pack is a zip (or a directory, for the bundled ones) with:
 from __future__ import annotations
 
 import io
+import json
 import re
 import zipfile
 from datetime import datetime
@@ -24,7 +25,7 @@ from app.models.lesson import Lesson, LessonAttempt
 from app.models.link import Link
 from app.models.node_instance import NodeInstance
 from app.models.topology import Topology
-from app.services import lesson_checks, topology_io
+from app.services import concept_checks, lesson_checks, topology_io
 from app.services.device_kinds import get_kind, is_bridge, is_known_kind
 from app.services.topology_ops import TopologyError
 
@@ -34,7 +35,8 @@ AI_POLICIES = ("teach", "hints", "off")
 HINT_MODES = ("open", "on_request", "none")
 STATUSES = ("draft", "published")
 DEFAULT_HINTS = {"beginner": "open", "intermediate": "on_request", "advanced": "none"}
-META_FIELDS = ("slug", "title", "summary", "level", "track", "topic", "tags", "minutes", "ai_policy", "ai_locked",
+LESSON_KINDS = ("lab", "concept")
+META_FIELDS = ("kind", "slug", "title", "summary", "level", "track", "topic", "tags", "minutes", "ai_policy", "ai_locked",
                "hints_mode", "status", "version", "author")
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{1,79}$")
 MAX_PACK_BYTES = 5 * 1024 * 1024
@@ -65,6 +67,7 @@ def normalize_meta(meta: dict) -> dict:
     m["track"] = str(m.get("track") or "general").lower().replace("-", "_").replace(" ", "_")
     m["ai_policy"] = str(m.get("ai_policy") or "hints").lower()
     m["ai_locked"] = bool(m.get("ai_locked"))
+    m["kind"] = str(m.get("kind") or "lab").lower()
     m["hints_mode"] = str(m.get("hints_mode") or DEFAULT_HINTS.get(m["level"], "on_request")).lower()
     m["status"] = str(m.get("status") or "draft").lower()
     m["tags"] = [str(t).strip().lower() for t in (m.get("tags") or []) if str(t).strip()][:30]
@@ -82,7 +85,8 @@ def validate(meta: dict, topology_yaml: str, tasks: list, content_md: str = "") 
         errs.append("lesson: a title is required")
     if not _SLUG.match(meta.get("slug") or ""):
         errs.append("lesson: slug must be lowercase letters, digits and dashes")
-    for key, allowed in (("level", LEVELS), ("track", TRACKS), ("ai_policy", AI_POLICIES),
+    concept = meta.get("kind") == "concept"
+    for key, allowed in (("kind", LESSON_KINDS), ("level", LEVELS), ("track", TRACKS), ("ai_policy", AI_POLICIES),
                          ("hints_mode", HINT_MODES), ("status", STATUSES)):
         if meta.get(key) not in allowed:
             errs.append(f"lesson: {key} must be one of {', '.join(allowed)}")
@@ -132,8 +136,16 @@ def validate(meta: dict, topology_yaml: str, tasks: list, content_md: str = "") 
             errs.append(f"{where}: checks must be a list")
             continue
         for j, c in enumerate(checks, 1):
-            for e in lesson_checks.validate_check(c if isinstance(c, dict) else {}, devices):
+            c = c if isinstance(c, dict) else {}
+            if concept_checks.is_concept(c) != concept:
+                errs.append(f"{where}, check {j}: " + (
+                    f"a concept lesson's checks are {', '.join(concept_checks.CONCEPT_TYPES)}" if concept
+                    else f"{c.get('type')!r} checks belong in concept lessons"))
+                continue
+            for e in (concept_checks.validate(c) if concept else lesson_checks.validate_check(c, devices)):
                 errs.append(f"{where}, check {j}: {e}")
+    for e in content_block_errors(content_md):
+        errs.append(f"content: {e}")
     return errs
 
 
@@ -192,13 +204,73 @@ def read_dir(path: Path) -> tuple[dict, str, list, str]:
     return _read_pack(files)
 
 
+# --- interactive blocks in the readings ---------------------------------------------------
+#
+#   ```diagram            a step-through diagram (YAML): nodes on a grid, links, steps
+#   title: …              that highlight some of them with a caption
+#   nodes: [{id, label, sub?, x, y}]
+#   links: [{from, to, label?}]
+#   steps: [{caption, highlight: [node id | "from-to"]}]
+#   ```
+#   ```flashcards         [[term, definition], …]
+#   ```
+# Served as ```diagram-json / ```flashcards-json (parsed here: the browser has no YAML).
+
+_BLOCK = re.compile(r"^```(diagram|flashcards)[ \t]*\n(.*?)^```[ \t]*$", re.M | re.S)
+
+
+def _parse_block(kind: str, body: str):
+    data = yaml.safe_load(body)
+    if kind == "flashcards":
+        if not isinstance(data, list) or not data or any(not isinstance(c, list) or len(c) != 2 for c in data):
+            raise ValueError("flashcards must be a list of [term, definition]")
+        return [[str(a), str(b)] for a, b in data]
+    if not isinstance(data, dict) or not isinstance(data.get("nodes"), list) or not data["nodes"]:
+        raise ValueError("a diagram needs nodes")
+    ids = set()
+    for n in data["nodes"]:
+        if not isinstance(n, dict) or not n.get("id") or not isinstance(n.get("x"), (int, float)) \
+                or not isinstance(n.get("y"), (int, float)):
+            raise ValueError(f"diagram node {n!r} needs id, x and y")
+        ids.add(str(n["id"]))
+    for l in data.get("links") or []:
+        if str(l.get("from")) not in ids or str(l.get("to")) not in ids:
+            raise ValueError(f"diagram link {l!r} joins unknown nodes")
+    links = {f"{l['from']}-{l['to']}" for l in data.get("links") or []}
+    for s in data.get("steps") or []:
+        for h in s.get("highlight") or []:
+            if str(h) not in ids and str(h) not in links:
+                raise ValueError(f"diagram step highlights unknown {h!r}")
+    return data
+
+
+def content_block_errors(md: str) -> list[str]:
+    errs = []
+    for m in _BLOCK.finditer(md or ""):
+        try:
+            _parse_block(m.group(1), m.group(2))
+        except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError) as e:
+            errs.append(f"{m.group(1)} block: {e}")
+    return errs
+
+
+def render_blocks(md: str) -> str:
+    def sub(m):
+        try:
+            return f"```{m.group(1)}-json\n{json.dumps(_parse_block(m.group(1), m.group(2)))}\n```"
+        except (yaml.YAMLError, ValueError, TypeError, KeyError, AttributeError) as e:
+            return f"```text\n({m.group(1)} block error: {e})\n```"
+    return _BLOCK.sub(sub, md or "")
+
+
 def export_zip(lesson: Lesson) -> bytes:
     buf = io.BytesIO()
     meta = lesson_meta(lesson)
     meta["requires"] = requirements(lesson)
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr(f"{lesson.slug}/lesson.yaml", yaml.safe_dump(meta, sort_keys=False, allow_unicode=True))
-        z.writestr(f"{lesson.slug}/topology.yaml", lesson.topology_yaml or "")
+        if lesson.kind != "concept" or (lesson.topology_yaml or "").strip():
+            z.writestr(f"{lesson.slug}/topology.yaml", lesson.topology_yaml or "")
         z.writestr(f"{lesson.slug}/tasks.yaml", _dump_tasks(lesson.tasks))
         z.writestr(f"{lesson.slug}/content.md", lesson.content_md or "")
     return buf.getvalue()
@@ -229,7 +301,8 @@ def _dump_tasks(tasks: list) -> str:
 
 
 def lesson_meta(lesson: Lesson) -> dict:
-    return {"slug": lesson.slug, "title": lesson.title, "summary": lesson.summary or "", "level": lesson.level,
+    return {**({"kind": "concept"} if lesson.kind == "concept" else {}),
+            "slug": lesson.slug, "title": lesson.title, "summary": lesson.summary or "", "level": lesson.level,
             "track": lesson.track, "topic": lesson.topic or "", "tags": lesson.tags, "minutes": lesson.minutes,
             "ai_policy": lesson.ai_policy, **({"ai_locked": True} if lesson.ai_locked else {}),
             "hints_mode": lesson.hints_mode, "status": lesson.status,
@@ -254,6 +327,7 @@ def save_lesson(db: Session, meta: dict, topology_yaml: str, tasks: list, conten
         setattr(lesson, k, meta[k])
     lesson.tags = meta["tags"]
     lesson.ai_locked = 1 if meta.get("ai_locked") else 0
+    lesson.kind = meta.get("kind") or "lab"
     lesson.topology_yaml = topology_yaml or ""
     lesson.tasks = normalize_tasks(tasks)
     lesson.content_md = content_md or ""
@@ -367,7 +441,8 @@ def content_sections(md: str) -> list[dict]:
     out = []
     for s in sections:
         body = "\n".join(s["lines"]).strip()
-        out.append({"title": s["title"], "body": body, "minutes": max(1, round(len(body.split()) / 200))})
+        words = len(_BLOCK.sub("", body).split())
+        out.append({"title": s["title"], "body": render_blocks(body), "minutes": max(1, round(words / 200))})
     return out
 
 
@@ -387,7 +462,7 @@ def current_attempt(db: Session, lesson: Lesson, username: str) -> LessonAttempt
     q = (db.query(LessonAttempt).filter(LessonAttempt.lesson_id == lesson.id, LessonAttempt.username == username)
          .order_by(LessonAttempt.id.desc()))
     for a in q:
-        if a.topology_id and db.get(Topology, a.topology_id):
+        if lesson.kind == "concept" or (a.topology_id and db.get(Topology, a.topology_id)):
             return a
     return None
 
@@ -398,6 +473,11 @@ def start_attempt(db: Session, lesson: Lesson, username: str) -> tuple[LessonAtt
     a = current_attempt(db, lesson, username)
     if a:
         return a, False
+    if lesson.kind == "concept":                # nothing to build
+        a = LessonAttempt(lesson_id=lesson.id, lesson_version=lesson.version, username=username)
+        db.add(a)
+        db.flush()
+        return a, True
     t = _build_lab(db, lesson, f"{lesson.title} — {username}" if username else lesson.title, "attempt")
     a = LessonAttempt(lesson_id=lesson.id, lesson_version=lesson.version, username=username, topology_id=t.id)
     db.add(a)
@@ -422,6 +502,13 @@ def reset_attempt(db: Session, attempt: LessonAttempt) -> LessonAttempt:
     """Start over: wipe the lab and rebuild the starting topology."""
     from app.services import lab_service
     lesson = db.get(Lesson, attempt.lesson_id)
+    if lesson and lesson.kind == "concept":
+        attempt.results, attempt.hints = {}, {}
+        attempt.completed_at = None
+        attempt.started_at = datetime.utcnow()
+        attempt.lesson_version = lesson.version
+        db.flush()
+        return attempt
     t = db.get(Topology, attempt.topology_id) if attempt.topology_id else None
     if not lesson or not t:
         raise LessonError("This attempt's lab is gone; start the lesson again.")
@@ -492,6 +579,29 @@ def check_attempt(db: Session, attempt: LessonAttempt, task_id: str | None = Non
         attempt.completed_at = attempt.completed_at or datetime.utcnow()
     db.flush()
     return {t["id"]: results[t["id"]] for t in tasks}
+
+
+def answer_task(db: Session, attempt: LessonAttempt, task_id: str, answers: list) -> dict:
+    """Grade a concept task from the learner's answers (one per check). A pass is kept."""
+    lesson = db.get(Lesson, attempt.lesson_id)
+    task = next((t for t in lesson.tasks if t["id"] == task_id), None) if lesson else None
+    if not task:
+        raise LessonError(f"No task {task_id!r}")
+    if lesson.kind != "concept":
+        raise LessonError("This lesson's tasks are checked on its lab")
+    results = attempt.results
+    new = concept_checks.task_result(task["checks"], answers if isinstance(answers, list) else [], lesson.title)
+    prev = results.get(task_id) or {}
+    if prev.get("passed") and not new["passed"]:
+        new = {**new, "passed": True, "passed_at": prev.get("passed_at")}
+    elif new["passed"]:
+        new["passed_at"] = prev.get("passed_at") or new["checked_at"]
+    results[task_id] = new
+    attempt.results = results
+    if all(results.get(t["id"], {}).get("passed") for t in lesson.tasks) and lesson.tasks:
+        attempt.completed_at = attempt.completed_at or datetime.utcnow()
+    db.flush()
+    return new
 
 
 def reveal_hint(db: Session, attempt: LessonAttempt, task_id: str) -> int:

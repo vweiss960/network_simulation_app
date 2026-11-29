@@ -29,6 +29,7 @@ class Lesson(Base):
     minutes = Column(Integer, default=30)
     ai_policy = Column(String, default="hints")         # teach | hints | off — the default for learners
     ai_locked = Column(Integer, default=0)              # 1: learners can't change it (assessments)
+    kind = Column(String, default="lab")                # lab | concept (no lab: knowledge checks, readings)
     hints_mode = Column(String, default="on_request")   # open | on_request | none
     status = Column(String, default="draft")            # draft | published
     version = Column(String, default="1.0")

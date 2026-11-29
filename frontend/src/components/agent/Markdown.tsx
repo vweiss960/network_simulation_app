@@ -7,6 +7,8 @@
  */
 import { useState, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
+import DiagramStepper, { type DiagramSpec } from '../lesson/DiagramStepper';
+import Flashcards from '../lesson/Flashcards';
 
 function copy(text: string): boolean {
   const ta = document.createElement('textarea');
@@ -66,6 +68,17 @@ function inline(text: string, t: Theme): ReactNode[] {
   return out;
 }
 
+/** Lesson blocks the server parsed for us (```diagram / ```flashcards in content.md). */
+function interactive(lang: string, code: string, dark: boolean, key: number): ReactNode | null {
+  if (lang !== 'diagram-json' && lang !== 'flashcards-json') return null;
+  try {
+    const data = JSON.parse(code);
+    return lang === 'diagram-json'
+      ? <DiagramStepper key={key} spec={data as DiagramSpec} dark={dark} />
+      : <Flashcards key={key} cards={data as [string, string][]} dark={dark} />;
+  } catch { return null; }
+}
+
 const LIST = /^\s*([-*•]|\d+[.)])\s+/;
 const TABLE = /^\s*\|.*\|\s*$/;
 const HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
@@ -82,7 +95,8 @@ function blocksOf(text: string, t: Theme): ReactNode[] {
       i++;
       while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) body.push(lines[i++]);
       i++;
-      blocks.push(<CodeBlock key={k++} lang={fence[1]} code={body.join('\n')} />);
+      blocks.push(interactive(fence[1], body.join('\n'), t === DARK, k++)
+        ?? <CodeBlock key={k++} lang={fence[1]} code={body.join('\n')} />);
       continue;
     }
     const h = line.match(/^(#{1,4})\s+(.*)$/);

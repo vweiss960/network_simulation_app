@@ -16,7 +16,7 @@ import { AI_HELP, AI_LABEL, DraftBadge, LevelBadge, TRACK_LABEL, TrackBadge } fr
 const HINTS_TEXT = { open: 'Hints are shown with every task.', on_request: 'Hints are revealed one at a time when you ask.', none: 'No hints or solutions.' } as const;
 
 export default function LessonPage() {
-  const { lessonId, setPage, editLesson, openTopology, openModule } = useLabStore();
+  const { lessonId, setPage, editLesson, openTopology, openModule, playLesson } = useLabStore();
   const [l, setL] = useState<LessonDetail | null>(null);
   const [error, setError] = useState('');
   const [starting, setStarting] = useState(false);
@@ -34,6 +34,7 @@ export default function LessonPage() {
   if (!l) return <Shell><div className="text-slate-400 flex items-center gap-2"><Loader2 size={15} className="animate-spin" /> Loading…</div></Shell>;
 
   const a = l.attempt;
+  const concept = l.kind === 'concept';
   // An attempt built from an older version of the lesson: rebuild its lab
   // from the current topology (wipes it) before opening it.
   const upgrade = async () => {
@@ -44,6 +45,7 @@ export default function LessonPage() {
     setStarting(true);
     try {
       const fresh = await api.resetLessonAttempt(att.id);
+      if (concept) { playLesson(l.id); return; }
       toast.success('Your lab was rebuilt — deploy it to start');
       if (fresh.topology_id) openTopology(fresh.topology_id);
     } catch (e) { toast.error((e as Error).message); }
@@ -53,6 +55,7 @@ export default function LessonPage() {
     setStarting(true);
     try {
       const r = await api.startLesson(l.id, l.ai_locked ? undefined : aiChoice ?? undefined);
+      if (concept) { playLesson(l.id); return; }
       if (r.created) toast.success('Your lab is ready — deploy it to start');
       if (r.attempt.topology_id) openTopology(r.attempt.topology_id);
     } catch (e) { toast.error((e as Error).message); }
@@ -119,7 +122,7 @@ export default function LessonPage() {
             <button onClick={a?.outdated ? upgrade : start} disabled={starting}
               className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-blue-700 hover:bg-blue-600 text-white shadow-sm disabled:opacity-50">
               {starting ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}
-              {a ? (a.outdated ? `Restart on v${l.version}` : a.completed_at ? 'Open my lab' : 'Resume lesson') : 'Start lesson'}
+              {a ? (a.outdated ? `Restart on v${l.version}` : a.completed_at ? (concept ? 'Review lesson' : 'Open my lab') : 'Resume lesson') : 'Start lesson'}
             </button>
           </div>
         </div>
@@ -128,7 +131,7 @@ export default function LessonPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_280px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
           {/* 1 Topology */}
-          <Card n={1} title="Topology" right={
+          {!concept && <Card n={1} title="Topology" right={
             <button onClick={() => setYaml(v => !v)} className="flex items-center gap-1 text-[12.5px] px-2 py-1 rounded border border-slate-300 hover:bg-slate-50">
               <FileCode2 size={13} /> {yaml ? 'Diagram' : 'View YAML'}
             </button>}>
@@ -156,10 +159,16 @@ export default function LessonPage() {
                 {missing.length > 0 && <div className="text-amber-700 mt-1">Load or build the missing image{missing.length > 1 ? 's' : ''} on the Images page first.</div>}
               </div>
             </div>
-          </Card>
+          </Card>}
+          {concept && (
+            <div className="rounded-xl border border-violet-200 bg-violet-50 px-5 py-4 text-[13px] text-violet-900">
+              <b>Concept lesson: no lab to deploy.</b> Readings with step-through diagrams and flashcards, knowledge
+              checks graded as you go, a design scenario graded by the AI, and an AI tutor.
+            </div>
+          )}
 
           {/* 2 Tasks */}
-          <Card n={2} title="Tasks & checks" right={a && <span className="text-[12.5px] text-slate-500">{a.passed} of {a.total} passing</span>}>
+          <Card n={concept ? 1 : 2} title={concept ? 'Knowledge checks' : 'Tasks & checks'} right={a && <span className="text-[12.5px] text-slate-500">{a.passed} of {a.total} passing</span>}>
             <ol className="divide-y divide-slate-100">
               {tasks.map((t, i) => {
                 const r = a?.results[t.id];
@@ -188,7 +197,7 @@ export default function LessonPage() {
 
           {/* 3 Content */}
           {l.sections.length > 0 && (
-            <Card n={3} title="Lesson content">
+            <Card n={concept ? 2 : 3} title="Lesson content">
               <div className="space-y-2">
                 {l.sections.map((s, i) => (
                   <div key={i} className="rounded-lg border border-slate-200 bg-slate-50/60">

@@ -1,0 +1,21 @@
+kind: concept
+slug: sp-access-optical-transport
+title: "Access and optical transport: xDSL, DOCSIS, xPON, TDM, DWDM and routed optical networking"
+summary: >-
+  How a service provider reaches its customers and moves bits between sites:
+  copper (xDSL), cable (DOCSIS over HFC), fiber (xPON), the TDM legacy
+  (PDH, SONET/SDH) and how it's carried over packet today, DWDM optical
+  transport, and routed optical networking, where coherent pluggable optics
+  in the router replace transponder shelves. Step-through diagrams, knowledge
+  checks and a design scenario graded by the AI. Covers CCNP SPCOR 1.1.b and
+  1.1.d.
+level: intermediate
+track: service_provider
+topic: Architecture
+tags: [architecture, access, xdsl, docsis, hfc, pon, gpon, xgs-pon, tdm, sonet, sdh, dwdm, roadm, otn, routed-optical, zr, ccnp-spcor]
+minutes: 60
+ai_policy: teach
+hints_mode: on_request
+status: published
+version: "1.0"
+author: Phanero Labs

@@ -218,7 +218,7 @@ class AgentConversation:
         stream = self._client.chat.completions.create(
             model=self.model, stream=True, max_completion_tokens=16000,
             messages=[{"role": "system", "content": system}, *self.messages],
-            tools=self._tools, tool_choice="auto",
+            **({"tools": self._tools, "tool_choice": "auto"} if self._tools else {}),
         )
         text, finish, calls = [], None, {}
         for chunk in stream:

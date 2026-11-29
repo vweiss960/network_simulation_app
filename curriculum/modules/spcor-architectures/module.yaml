@@ -1,0 +1,22 @@
+slug: spcor-architectures
+title: "Service Provider Architectures"
+summary: >-
+  How service provider networks are built, from the CCNP Service Provider Core
+  (SPCOR) blueprint's architecture objectives: the access and optical transport
+  technologies, core architectures and mobile transport. Concept lessons with
+  step-through diagrams, knowledge checks, design scenarios and an AI tutor,
+  linked to the lab lessons that show each technology live.
+level: intermediate
+track: service_provider
+blueprint: "CCNP SPCOR 350-501 · 1.1"
+tags: [ccnp-spcor, architecture, access, optical, transport]
+status: published
+version: "1.0"
+author: Phanero Labs
+lessons:
+  - lesson: sp-access-optical-transport
+    section: "1.1.b · 1.1.d"
+    title: Describe access, transport and routed optical networking
+    objectives:
+      - 1.1.b Transport technologies (xDSL, DWDM, DOCSIS, TDM, and xPON)
+      - 1.1.d Routed optical network

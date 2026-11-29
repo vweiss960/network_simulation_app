@@ -298,3 +298,93 @@ def test_agent_tools_follow_a_policy_change(db, monkeypatch):
     lab_agent._match_policy(sess)
     names = [t["name"] for t in sess.convo.tools]
     assert "apply_config" in names and sess.convo.messages == [{"role": "user", "content": "earlier"}]
+
+
+# --- concept lessons ------------------------------------------------------------------------
+
+CONCEPT_PACK = Path(__file__).resolve().parents[2] / "curriculum" / "lessons" / "sp-access-optical-transport"
+
+
+def _concept(db):
+    meta, topo, tasks, md = svc.read_dir(CONCEPT_PACK)
+    return svc.save_lesson(db, meta, topo, tasks, md)
+
+
+def test_concept_pack_validates_and_round_trips(db):
+    l = _concept(db)
+    db.commit()
+    assert l.kind == "concept" and len(l.tasks) == 6 and svc.requirements(l) == []
+    secs = svc.content_sections(l.content_md)
+    assert any("```diagram-json" in s["body"] for s in secs) and any("```flashcards-json" in s["body"] for s in secs)
+    import zipfile, io
+    data = svc.export_zip(l)
+    names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert "sp-access-optical-transport/topology.yaml" not in names
+    meta, topo, tasks, md = svc.read_zip(data)
+    assert meta["kind"] == "concept" and svc.validate(svc.normalize_meta(meta), topo, tasks, md) == []
+
+
+def test_concept_validation_rejects_mixups():
+    meta = svc.normalize_meta({"title": "C", "kind": "concept"})
+    bad = svc.validate(meta, "", [{"id": "a", "title": "A", "checks": [{"type": "cli", "device": "R1", "command": "x",
+                                                                         "expect": [{"contains": "y"}]}]}])
+    assert any("concept lesson's checks" in e for e in bad)
+    lab = svc.normalize_meta({"title": "L"})
+    bad = svc.validate(lab, "", [{"id": "a", "title": "A", "checks": [{"type": "choice", "question": "q", "options": ["x", "y"], "answer": 0}]}])
+    assert any("belong in concept lessons" in e for e in bad)
+    bad = svc.validate(meta, "", [{"id": "a", "title": "A", "checks": [{"type": "choice", "question": "q", "options": ["x", "y"], "answer": 5}]}],
+                       "```diagram\nnodes: []\n```\n")
+    assert any("option index" in e for e in bad) and any("diagram block" in e for e in bad)
+
+
+def test_concept_attempt_answers_and_solution(client, db):
+    from app.services import concept_checks as cc
+    l = _concept(db)
+    db.commit()
+    r = client.post(f"/api/lessons/{l.id}/start").json()
+    att = r["attempt"]
+    assert r["created"] and att["topology_id"] is None
+    # Resume (no lab needed)
+    assert client.post(f"/api/lessons/{l.id}/start").json()["created"] is False
+    detail = client.get(f"/api/lessons/{l.id}").json()
+    task = detail["tasks"][0]
+    q = task["checks"][0]
+    assert q["type"] == "choice" and "answer" not in q and "explain" not in q
+    match = task["checks"][2]
+    assert match["type"] == "match" and len(match["lefts"]) == 4 and sorted(match["rights"]) == sorted(p[1] for p in l.tasks[0]["checks"][2]["pairs"])
+    wrong = client.post(f"/api/lesson-attempts/{att['id']}/answer", json={"task": "copper-cable", "answers": [0, 0, {}]}).json()
+    assert wrong["result"]["passed"] is False and wrong["result"]["checks"][0]["ok"] is False
+    assert "feedback" not in wrong["result"]["checks"][0]               # no explanation for a wrong answer
+    pairs = {p[0]: p[1] for p in l.tasks[0]["checks"][2]["pairs"]}
+    right = client.post(f"/api/lesson-attempts/{att['id']}/answer",
+                        json={"task": "copper-cable", "answers": [1, 0, pairs]}).json()
+    assert right["result"]["passed"] and right["attempt"]["passed"] == 1
+    assert "crosstalk" in right["result"]["checks"][0]["feedback"]
+    sol = client.get(f"/api/lesson-attempts/{att['id']}/solution", params={"task": "pon"}).json()["solution"]
+    assert any("OLT → Feeder fiber" in v for v in sol.values())
+    # order: the learner sees a shuffle, the right order passes
+    order = cc.public(l.tasks[1]["checks"][0])
+    assert order["items"] != l.tasks[1]["checks"][0]["items"]
+    assert cc.grade(l.tasks[1]["checks"][0], l.tasks[1]["checks"][0]["items"])["ok"]
+    # multi-choice needs every right option
+    multi = l.tasks[1]["checks"][2]
+    assert not cc.grade(multi, [0])["ok"] and cc.grade(multi, [2, 0])["ok"]
+    # a scenario without AI is accepted with the model answer to compare
+    scen = l.tasks[5]["checks"][0]
+    g = cc.grade(scen, "XGS-PON fiber to the home, VDSL2 vectoring meanwhile, SAToP pseudowires, DWDM with ZR+ pluggables.")
+    assert g["ok"] and "model answer" in g["detail"]
+    assert not cc.grade(scen, "PON.")["ok"]
+    # the lab-only routes refuse a concept attempt
+    assert client.post(f"/api/lesson-attempts/{att['id']}/check").status_code == 400
+
+
+def test_concept_tutor_prompt_has_questions_not_answers(db):
+    from app.models.lesson import LessonAttempt
+    from app.services import concept_tutor
+    l = _concept(db)
+    a = LessonAttempt(lesson_id=l.id, username="u")
+    db.add(a)
+    db.commit()
+    p = concept_tutor.system_prompt(l, a, "teach")
+    assert "tutor" in p and "What vectoring fixes" in p and "## The lesson's readings" in p
+    assert "Crosstalk between the pairs in the same cable bundle" not in p.split("## The lesson's readings")[0]

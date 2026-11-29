@@ -21,7 +21,7 @@ CURRICULUM = Path(__file__).resolve().parents[2] / "curriculum"
 def seeded(db):
     lesson_svc.seed_bundled(db, CURRICULUM)
     ts_svc.seed_bundled(db, CURRICULUM)
-    assert svc.seed_bundled(db, CURRICULUM) == ["spcor-networking", "spcor-services"]
+    assert svc.seed_bundled(db, CURRICULUM) == ["spcor-architectures", "spcor-networking", "spcor-services"]
     return db.query(Module).filter_by(slug="spcor-networking").one()
 
 
@@ -135,7 +135,9 @@ def test_pack_round_trip_installs_lessons(db, seeded):
 
 def test_routes(client, db, seeded):
     lst = client.get("/api/modules").json()
-    assert [m["slug"] for m in lst] == ["spcor-networking", "spcor-services"] and lst[0]["lesson_count"] == 8
+    by = {m["slug"]: m for m in lst}
+    assert set(by) == {"spcor-architectures", "spcor-networking", "spcor-services"}
+    assert by["spcor-networking"]["lesson_count"] == 8 and by["spcor-architectures"]["lesson_count"] == 1
     d = client.get(f"/api/modules/{seeded.id}").json()
     assert [i["lesson_title"] for i in d["items"]][0].startswith("IS-IS")
     assert d["items"][1]["task_count"] == 10 and d["sections"][0]["title"] == "About this module"
@@ -155,3 +157,22 @@ def test_routes(client, db, seeded):
     assert db.get(Module, new.json()["id"]).edited_in_app == 1
     assert client.delete(f"/api/modules/{new.json()['id']}").json() == {"ok": True}
     assert db.query(Lesson).filter_by(slug=isis.slug).count() == 1     # lessons stay
+
+
+def test_concept_lesson_travels_with_its_module(db, seeded):
+    """Exporting the architectures module carries its concept lesson; importing
+    it into an empty database installs the lesson too."""
+    from app.models.lesson import Lesson
+    m = db.query(Module).filter_by(slug="spcor-architectures").one()
+    data = svc.export_zip(db, m)
+    meta, items, overview, packs, *rest = svc.read_zip(data)
+    assert "sp-access-optical-transport" in packs
+    # Fresh install: delete the module and the lesson, then import the pack.
+    db.delete(m)
+    db.delete(db.query(Lesson).filter_by(slug="sp-access-optical-transport").one())
+    db.commit()
+    svc.import_pack(db, meta, items, overview, packs)
+    db.commit()
+    l = db.query(Lesson).filter_by(slug="sp-access-optical-transport").one()
+    assert l.kind == "concept" and len(l.tasks) == 6
+    assert db.query(Module).filter_by(slug="spcor-architectures").one()

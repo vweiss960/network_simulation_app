@@ -12,7 +12,7 @@ from app.auth.dependencies import get_current_user, require_admin
 from app.models.database import get_db
 from app.models.lesson import Lesson, LessonAttempt
 from app.models.topology import Topology
-from app.services import lesson_checks, lessons as svc, modules as module_svc
+from app.services import concept_checks, lesson_checks, lessons as svc, modules as module_svc
 
 router = APIRouter(prefix="/api", tags=["lessons"])
 
@@ -55,7 +55,7 @@ def _attempt_out(db: Session, a: LessonAttempt | None, lesson: Lesson) -> Option
 
 def _summary(db: Session, l: Lesson, attempt: LessonAttempt | None = None) -> dict:
     return {
-        "id": l.id, "slug": l.slug, "title": l.title, "summary": l.summary or "", "level": l.level,
+        "id": l.id, "kind": l.kind or "lab", "slug": l.slug, "title": l.title, "summary": l.summary or "", "level": l.level,
         "track": l.track, "topic": l.topic or "", "tags": l.tags, "minutes": l.minutes, "status": l.status,
         "ai_policy": l.ai_policy, "ai_locked": bool(l.ai_locked), "hints_mode": l.hints_mode,
         "version": l.version, "author": l.author or "",
@@ -69,7 +69,8 @@ def _public_task(t: dict) -> dict:
     """What a learner sees of a task before revealing anything."""
     return {"id": t["id"], "title": t["title"], "body": t["body"], "hint_count": len(t["hints"]),
             "has_solution": bool(t["solution"]),
-            "checks": [{"type": c.get("type"), "describe": lesson_checks.describe(c)} for c in t["checks"]]}
+            "checks": [concept_checks.public(c) if concept_checks.is_concept(c)
+                       else {"type": c.get("type"), "describe": lesson_checks.describe(c)} for c in t["checks"]]}
 
 
 @router.get("/lessons")
@@ -288,7 +289,95 @@ def solution(attempt_id: int, task: str, user=Depends(get_current_user), db: Ses
         raise HTTPException(404, "No such task")
     if l.hints_mode == "none" and not user.is_admin:
         raise HTTPException(403, "This lesson doesn't show solutions")
+    if l.kind == "concept":                      # the answers, per check
+        return {"task": task, "solution": {concept_checks.describe(c): concept_checks.solution(c) for c in t["checks"]}}
     return {"task": task, "solution": t["solution"]}
+
+
+class TutorIn(BaseModel):
+    message: str = Field(..., min_length=1, max_length=20000)
+    model: Optional[str] = None
+
+
+@router.post("/lesson-attempts/{attempt_id}/tutor")
+def tutor(attempt_id: int, body: TutorIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """The AI tutor of a concept lesson (SSE: text / status / error / done)."""
+    import json
+    import queue
+    import threading
+    from fastapi.responses import StreamingResponse
+    from app import config
+    from app.services import concept_tutor, llm
+    a = _attempt(db, attempt_id, user)
+    l = _lesson(db, a.lesson_id)
+    if l.kind != "concept":
+        raise HTTPException(400, "Lab lessons use the lab's Ask AI chat")
+    policy = svc.effective_ai_policy(l, a)
+    if policy == "off":
+        raise HTTPException(403, "AI assistance is off for this lesson")
+    if not config.AI_ENABLED:
+        raise HTTPException(400, "AI is turned off (PLABS_AI_ENABLED=0)")
+    model = body.model or llm.DEFAULT_MODEL
+    if model not in {m["id"] for m in llm.available_models()}:
+        raise HTTPException(400, f"Model {model!r} isn't available. {llm.config_error(model) or ''}".strip())
+    system = concept_tutor.system_prompt(l, a, policy)
+    s = concept_tutor.session(a.id, model)
+    events: "queue.Queue[dict | None]" = queue.Queue()
+
+    def worker():
+        if not s.lock.acquire(blocking=False):
+            s.cancel.set()                       # a new message interrupts the previous one
+            if not s.lock.acquire(timeout=60):
+                events.put({"type": "error", "message": "The tutor is still answering; try again."})
+                events.put(None)
+                return
+        try:
+            concept_tutor.run(s, system, body.message, events.put)
+        except Exception as e:                   # noqa: BLE001 — provider errors end up in the chat
+            events.put({"type": "error", "message": f"{type(e).__name__}: {e}"})
+        finally:
+            s.lock.release()
+            events.put({"type": "done"})
+            events.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def stream():
+        while True:
+            ev = events.get()
+            if ev is None:
+                return
+            yield f"data: {json.dumps(ev)}\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/lesson-attempts/{attempt_id}/tutor/stop")
+def tutor_stop(attempt_id: int, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.services import concept_tutor
+    _attempt(db, attempt_id, user)
+    s = concept_tutor._SESSIONS.get(attempt_id)
+    if s:
+        s.cancel.set()
+    return {"ok": True}
+
+
+class AnswerIn(BaseModel):
+    task: str
+    answers: list = []                           # one per check, in order
+
+
+@router.post("/lesson-attempts/{attempt_id}/answer")
+def answer(attempt_id: int, body: AnswerIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Grade a concept lesson task from the learner's answers."""
+    a = _attempt(db, attempt_id, user)
+    try:
+        result = svc.answer_task(db, a, body.task, body.answers)
+    except svc.LessonError as e:
+        raise HTTPException(400, str(e))
+    db.commit()
+    return {"result": result, "attempt": _attempt_out(db, a, db.get(Lesson, a.lesson_id))}
 
 
 @router.post("/lesson-attempts/{attempt_id}/reset")

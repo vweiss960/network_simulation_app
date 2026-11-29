@@ -326,6 +326,23 @@ nav shows one **Learning** menu (Curricula — soon —, Modules, Lessons, Troub
   unlicensed (C8000V: 20 Mb/s). No image here does MACsec, G.8032, 802.1ah PBB, E-Tree or
   BGPsec: readings only.
 
+### Concept lessons (`services/concept_checks.py`, `services/concept_tutor.py`, `pages/ConceptPlayer`)
+- `lesson.yaml` `kind: concept` (default `lab`): no topology (no `topology.yaml` in the pack),
+  tasks graded from answers, not devices. Check types: `choice` (answer index or list),
+  `order` (items in the right order), `match` (pairs), `scenario` (free text graded by the
+  Chaos model against `rubric`, `min_score`; with AI off it's accepted + the model answer).
+  Lab and concept check types can't be mixed. The learner's view (`concept_checks.public`)
+  never has answers (order / match rights shuffled deterministically); `explain` shows once
+  correct and in the Solution. `POST /lesson-attempts/{id}/answer {task, answers}`; a pass is kept.
+- Readings: ```` ```diagram ```` (YAML: nodes on a grid, links, steps that highlight node ids
+  / `from-to` links with a caption) and ```` ```flashcards ```` ([[term, definition]]) blocks are
+  validated on import and served as `diagram-json` / `flashcards-json` (`lessons.render_blocks`)
+  for `lesson/DiagramStepper` / `Flashcards` (rendered by `agent/Markdown`).
+- Start makes an attempt with no lab and opens the `lessonPlay` page (readings, knowledge
+  checks, AI tutor). Tutor: `POST /lesson-attempts/{id}/tutor` (SSE), no device tools (Claude
+  keeps Cisco doc search), prompt = rules per AI policy + readings + questions (no answers).
+- Bundled: `sp-access-optical-transport` (SPCOR 1.1.b + 1.1.d) in module `spcor-architectures`.
+
 ### Modules (`models/module.py`, `services/modules.py`, `routes/modules.py`)
 - A module = ordered items `{lesson: slug, section, title, objectives}` (a
   blueprint section per lesson) + `overview.md` + level / track / `blueprint`.

@@ -1,0 +1,217 @@
+- id: copper-cable
+  title: "Copper and cable: xDSL and DOCSIS"
+  body: |
+    Read **xDSL** and **DOCSIS** first (step through both diagrams), then answer.
+  hints:
+    - "VDSL2's problem isn't distance alone: what happens between neighbouring pairs in the same cable?"
+    - "In DOCSIS the coax is shared: who decides when each modem may transmit upstream?"
+  checks:
+    - type: choice
+      describe: "What vectoring fixes"
+      question: "A VDSL2 operator enables vectoring in its cabinets. What problem does vectoring address?"
+      options:
+        - "Attenuation over long copper loops"
+        - "Crosstalk between the pairs in the same cable bundle"
+        - "Interference between the voice band and the data band"
+        - "Upstream collisions between modems"
+      answer: 1
+      explain: "Signals on neighbouring pairs leak into each other (crosstalk), which limits VDSL2 when many lines are active. Vectoring measures and cancels it, so every line keeps close to its single-line speed. Distance still matters: that's why VDSL2 runs from a cabinet (FTTC)."
+    - type: choice
+      describe: "DOCSIS upstream"
+      question: "Why can't cable modems on the same fiber node simply transmit upstream whenever they have data?"
+      options:
+        - "The coax is a shared medium, so the CMTS schedules each modem's upstream time slots"
+        - "Upstream traffic must be encrypted first"
+        - "DOCSIS only supports downstream traffic"
+        - "Each modem has its own dedicated coax back to the headend"
+      answer: 0
+      explain: "All modems on a node share the coax back to the headend. The CMTS grants each one time (TDMA) or frequency-time resources (OFDMA in DOCSIS 3.1), so their transmissions never collide."
+    - type: match
+      describe: "Which device belongs where"
+      prompt: "Match each device to the access network it belongs to."
+      pairs:
+        - [DSLAM, "xDSL (telephone copper)"]
+        - [CMTS / CCAP, "DOCSIS (HFC cable)"]
+        - [OLT, "xPON (fiber to the home)"]
+        - [Remote PHY node, "DOCSIS distributed access"]
+      explain: "The DSLAM terminates DSL lines, the CMTS / CCAP is the cable headend, the OLT heads a PON tree, and Remote PHY moves DOCSIS's physical layer into the fiber node."
+
+- id: pon
+  title: "Passive optical networks"
+  body: |
+    Read **xPON** and step through the GPON diagram.
+  hints:
+    - "The splitter is passive: it can't buffer or schedule anything."
+    - "Think about what lets two PON standards share one fiber without interfering."
+  checks:
+    - type: order
+      describe: "The downstream path"
+      prompt: "Put the elements of a GPON downstream path in order, from the central office to the customer."
+      items: [OLT, Feeder fiber, Passive splitter, Drop fiber, ONT]
+      explain: "One OLT port, one feeder fiber to a passive splitter, then a drop fiber to each customer's ONT."
+    - type: choice
+      describe: "Why ranging"
+      question: "Why does the OLT perform ranging before an ONT may send upstream?"
+      options:
+        - "To negotiate the encryption keys"
+        - "To measure each ONT's distance so the OLT can time the upstream bursts and keep them from colliding"
+        - "To choose the downstream wavelength"
+        - "To power the splitter"
+      answer: 1
+      explain: "Upstream, all ONTs share the fiber into the OLT in time slots (TDMA). ONTs are at different distances, so the OLT measures each and sets its delay; then their bursts arrive in order without overlapping."
+    - type: choice
+      describe: "GPON and XGS-PON together"
+      question: "Which statements about running GPON and XGS-PON on the same PON are true? (Choose two.)"
+      options:
+        - "They use different wavelengths, so they can share the same fiber and splitters"
+        - "All customers must be upgraded to XGS-PON at the same time"
+        - "Customers can be moved to XGS-PON one ONT at a time"
+        - "XGS-PON needs powered splitters"
+      answer: [0, 2]
+      explain: "GPON uses 1490 / 1310 nm and XGS-PON 1577 / 1270 nm, so both coexist on the same passive outside plant and an operator upgrades customers individually."
+
+- id: tdm
+  title: "TDM and how it's carried today"
+  body: |
+    Read **TDM: the circuit-switched legacy**.
+  hints:
+    - "E1 has 32 timeslots of 64 kb/s."
+    - "Which pseudowire type carries a whole T1/E1 without looking inside it?"
+  checks:
+    - type: match
+      describe: "TDM rates"
+      prompt: "Match each circuit to its rate."
+      pairs:
+        - [T1, 1.544 Mb/s]
+        - [E1, 2.048 Mb/s]
+        - [STM-1 / OC-3, 155.52 Mb/s]
+        - [STM-16 / OC-48, "~2.5 Gb/s"]
+      explain: "T1 = 24 × 64 kb/s + framing; E1 = 32 × 64 kb/s; SDH / SONET start at 155.52 Mb/s and multiply by four per level (STM-4 622 Mb/s, STM-16 2.5 Gb/s, STM-64 10 Gb/s)."
+    - type: choice
+      describe: "TDM over MPLS"
+      question: "An operator wants to retire its SDH rings but keep customers' E1 circuits. How does an MPLS network carry them?"
+      options:
+        - "As L3VPN routes"
+        - "As circuit-emulation pseudowires (SAToP or CESoPSN), with the clock recovered at the far end"
+        - "As VPLS bridge domains"
+        - "It can't: E1 needs SDH"
+      answer: 1
+      explain: "Circuit emulation packetizes the TDM bit stream into a pseudowire: SAToP for a whole (unstructured) E1/T1, CESoPSN for selected timeslots. The far end recreates the circuit and its timing."
+
+- id: dwdm
+  title: "DWDM optical transport"
+  body: |
+    Read **DWDM** and step through the span diagram (the first four steps).
+  hints:
+    - "Which element boosts all wavelengths together, without converting to electricity?"
+    - "Which element lets some wavelengths pass a site untouched while others are added or dropped?"
+  checks:
+    - type: order
+      describe: "A wavelength across the network"
+      prompt: "Put the elements in the order a router's traffic meets them in a traditional DWDM network, from router A to the line fiber."
+      items: [Router A grey optic, Transponder, ROADM add, Optical amplifier (EDFA)]
+      explain: "The router's grey signal goes to a transponder, which makes it a colored wavelength; the ROADM adds it onto the line with the others; amplifiers along the line boost all wavelengths together."
+    - type: choice
+      describe: "What a ROADM does"
+      question: "At an intermediate site, what does a ROADM let the operator do?"
+      options:
+        - "Amplify all wavelengths electronically"
+        - "Add or drop chosen wavelengths and pass the others straight through, under software control"
+        - "Convert grey client signals to colored wavelengths"
+        - "Route IP packets between wavelengths"
+      answer: 1
+      explain: "A ROADM adds, drops or expresses wavelengths at a site, set by software. Converting grey to colored is the transponder's job; amplification is the EDFA's (optically, not electronically)."
+    - type: match
+      describe: "DWDM terms"
+      prompt: "Match each term to what it means."
+      pairs:
+        - [C-band, "~1530–1565 nm, where fiber loss is low and EDFAs work"]
+        - [Flex-grid, "Channel widths in 12.5 GHz slices instead of a fixed grid"]
+        - [OTN, "G.709 digital wrapper: framing, FEC, monitoring"]
+        - [Coherent optics, "Phase / polarization modulation with a DSP receiver: 100G–800G per wavelength"]
+
+- id: routed-optical
+  title: "Routed optical networking"
+  body: |
+    Read **Routed optical networking** and the last step of the span diagram.
+  hints:
+    - "What disappears from the network when the router port itself generates the wavelength?"
+    - "ZR was built for data center interconnect; what does the '+' add?"
+  checks:
+    - type: choice
+      describe: "What RON removes"
+      question: "With routed optical networking, what does a 400G ZR+ pluggable in the router replace?"
+      options:
+        - "The ROADMs"
+        - "The transponder (and the grey optics and patching to it)"
+        - "The optical amplifiers"
+        - "The fiber"
+      answer: 1
+      explain: "The router's own port generates the DWDM wavelength, so the separate transponder shelf, the grey optics on both sides and the patch cords between them go away. The line system (ROADMs, amplifiers or dark fiber) stays."
+    - type: choice
+      describe: "Why operators adopt RON"
+      question: "Which are benefits of routed optical networking? (Choose three.)"
+      options:
+        - "Lower power and rack space"
+        - "Fewer devices and layers to manage"
+        - "Unlimited reach without amplifiers"
+        - "Lower capital cost"
+        - "No need for routing protocols"
+      answer: [0, 1, 3]
+      explain: "Removing transponder shelves saves money, power and space, and IP and optical are managed as one layer. Reach is still limited by the pluggable (transponders remain for the longest or most demanding links), and the network is still routed."
+    - type: choice
+      describe: "ZR vs ZR+"
+      question: "What's the main difference between 400ZR and ZR+ pluggables?"
+      options:
+        - "ZR+ adds more transmit power, stronger FEC and more rates for metro / regional reach over ROADM networks"
+        - "ZR+ is a grey optic"
+        - "ZR is only for SONET"
+        - "There's no difference"
+      answer: 0
+      explain: "400ZR targets ~80–120 km data center interconnect. ZR+ / OpenZR+ extend it with higher power, stronger FEC and multiple rates, for longer distances through ROADM networks."
+
+- id: design
+  title: "Design scenario: a regional operator"
+  body: |
+    Answer in your own words; the AI grades it against the points a good answer
+    covers. Use what you've learned across the lesson.
+  hints:
+    - "Separate the two problems: reaching customers (access) and connecting the cities (transport)."
+    - "Mention what you'd do with the copper and the TDM circuits that still exist."
+  checks:
+    - type: scenario
+      describe: "Design access and transport for a regional operator"
+      prompt: |
+        A regional operator serves three towns 60–90 km apart. Today it has old
+        telephone copper to every home (customers get 10–20 Mb/s ADSL2+), a few
+        hundred business customers on E1 leased lines over an aging SDH ring, and
+        leased fiber pairs between the towns.
+
+        It wants 1 Gb/s-class home broadband within five years, to retire the SDH
+        ring, and to grow inter-town capacity to several hundred Gb/s without a
+        big new optical team.
+
+        Propose an access and transport design and justify each choice.
+      rubric:
+        - "Fiber to the home with PON (GPON or XGS-PON, or XGS-PON from the start) for 1 Gb/s-class broadband"
+        - "Uses VDSL2 (vectoring) / FTTC or G.fast as an interim step on existing copper while fiber is built, or explains why to skip it"
+        - "Explains PON's passive splitters / shared fiber and the upgrade path (GPON and XGS-PON coexist on different wavelengths)"
+        - "Carries the E1 circuits over the packet (MPLS) network as circuit-emulation pseudowires (SAToP / CESoPSN) so the SDH ring can be retired"
+        - "Uses DWDM between the towns for capacity"
+        - "Uses routed optical networking (coherent ZR / ZR+ pluggables in the routers) given the 60–90 km distances, to avoid transponders and a separate optical team"
+        - "Mentions an aggregation layer / BNG for subscriber sessions, or timing (SyncE / PTP) for the TDM circuits"
+      model_answer: |
+        Access: build fiber to the home with XGS-PON (10 Gb/s per tree, so 1 Gb/s service has headroom); GPON is
+        acceptable but XGS-PON avoids a second upgrade, and both can coexist on the same passive splitters on
+        different wavelengths. While the fiber is being built, upgrade the existing copper to VDSL2 with vectoring
+        from street cabinets (FTTC) to lift customers from 10–20 to ~50–100 Mb/s; retire the copper as FTTH reaches
+        each area. Subscriber sessions terminate on a BNG behind an Ethernet/MPLS aggregation layer.
+
+        Businesses: move the E1 leased lines onto the MPLS network as circuit-emulation pseudowires (SAToP for
+        whole E1s, CESoPSN for fractional), with SyncE / PTP to deliver timing, then retire the SDH ring.
+
+        Transport: light the leased fiber pairs with DWDM. At 60–90 km, coherent 400G ZR+ pluggables in the core
+        routers reach directly (with a simple amplified line system or ROADMs), so there are no transponder shelves
+        to buy or operate: routed optical networking keeps IP and optical as one layer, which suits a small team,
+        and adds capacity a wavelength at a time.
+      min_score: 60
